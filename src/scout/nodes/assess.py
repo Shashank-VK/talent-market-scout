@@ -102,7 +102,7 @@ def evaluate_rules(f: dict[str, Any], info: LocationInfo, *, suppress_l1: bool =
     if f.get("not_a_job") or not (role or "").strip():
         return [Finding(R_X0, "I research hiring markets for one job role in one location. "
                               "Which role and location would you like me to research?",
-                        "End the run (not a job request)")]
+                        "Stop here — I only research hiring markets")]
     if f.get("multiple_roles"):
         found.append(Finding(R_X1, "You mentioned more than one role or location. Which single role and "
                                    "location should I research?",

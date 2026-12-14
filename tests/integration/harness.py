@@ -23,6 +23,8 @@ from scout.schemas import (
     BatchLabels,
     BriefNarrative,
     ClarificationCheck,
+    GateReply,
+    GateVerdict,
     IntakeParse,
     PlanDraft,
     Posting,
@@ -47,6 +49,8 @@ def _last_pass_plan(messages: list[Any]) -> tuple[dict | None, int]:
 
 @dataclass
 class ScenarioLLM:
+    gate: GateVerdict | Callable[[list], Any] | None = None        # default: kind="hiring"
+    gate_reply: GateReply | Callable[[list], Any] | None = None
     intake: IntakeParse | Callable[[list], Any] | None = None
     check: ClarificationCheck | Callable[[list], Any] = field(
         default_factory=lambda: ClarificationCheck(needs_clarification=False))
@@ -80,6 +84,12 @@ class ScenarioLLM:
                 return default
             return v(messages) if callable(v) and not isinstance(v, BaseModel) else v
 
+        if schema is GateVerdict:
+            return pick(self.gate, GateVerdict(kind="hiring", reason="scripted default"))
+        if schema is GateReply:
+            return pick(self.gate_reply, GateReply(
+                reply="I only research hiring markets for one job role in one location, so I can't help with "
+                      "that. Try \"Data Analyst, Bangalore\" or \"Nurse, Manchester\"."))
         if schema is IntakeParse:
             return pick(self.intake, IntakeParse(role="Data Analyst", location="Bangalore", country="in"))
         if schema is ClarificationCheck:

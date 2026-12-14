@@ -63,6 +63,15 @@ def route_after_fetch(state: dict[str, Any]) -> str:
     return "aggregate"
 
 
+def route_after_broaden(state: dict[str, Any]) -> str:
+    """After broaden_search: cancelled -> END; user kept the area -> aggregate; else fetch again."""
+    if state.get("execution_status") in STOP_STATUSES:
+        return END
+    if state.get("widen_declined"):
+        return "aggregate"
+    return "fetch_agent"
+
+
 def fetch_stop_warning(state: dict[str, Any]) -> RunIssue | None:
     """The warning for a run that goes to `aggregate` below target (§4.3, EC-02, EC-13)."""
     if state.get("execution_status") == "failed":
@@ -82,3 +91,10 @@ def fetch_stop_warning(state: dict[str, Any]) -> RunIssue | None:
     return RunIssue(code="FETCH_STOPPED",
                     message=f"Call budget used before the target {TARGET_POSTINGS} was reached; "
                             f"{n} relevant postings analysed")
+
+
+def route_after_gate(state: dict[str, Any]) -> str:
+    """After gate_request: greeting / off-topic (stopped_not_a_job) -> END; anything else -> intake."""
+    if state.get("gate_kind") in ("greeting", "off_topic") and state.get("execution_status") in STOP_STATUSES:
+        return END
+    return "intake"

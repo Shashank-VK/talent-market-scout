@@ -39,6 +39,11 @@ def _plan_text(plan: Any) -> str:
 
 def _update_text(node: str, upd: dict[str, Any]) -> str | None:
     """A message for a finished node, from its state update."""
+    if node == "gate_request":
+        kind = upd.get("gate_kind")
+        if kind in ("greeting", "off_topic"):
+            return "Not a hiring request"
+        return "Request checked" if kind else None
     if node == "intake":
         role, loc = upd.get("role"), upd.get("location")
         return f"Request read: {role or '?'}" + (f" in {loc}" if loc else "")

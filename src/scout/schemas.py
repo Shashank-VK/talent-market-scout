@@ -180,6 +180,20 @@ class BatchError(BaseModel):
 # =============================================================================
 # Intake / clarification (§4.4, §4.8 LLM-facing)
 # =============================================================================
+GateKind = Literal["hiring", "greeting", "off_topic", "unclear"]
+
+
+class GateVerdict(BaseModel):
+    """`gate_request` classifier output (small model): is this a hiring-market request?"""
+    kind: GateKind
+    reason: str = Field("", max_length=200)
+
+
+class GateReply(BaseModel):
+    """`gate_request` reply (reasoning model) for a greeting or an off-topic message."""
+    reply: str
+
+
 class IntakeParse(BaseModel):
     role: str | None = None
     location: str | None = None
@@ -244,7 +258,7 @@ class RequestEcho(BaseModel):
 
 
 class ClarificationInterrupt(_Strict):
-    kind: Literal["clarification"] = "clarification"
+    kind: Literal["clarification", "widen_area"] = "clarification"
     thread_id: str
     nonce: str
     attempt: int = Field(ge=1, le=2)

@@ -11,6 +11,8 @@ from collections import Counter
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.types import interrupt
+from pydantic import ValidationError
 
 from scout.constants import (
     BROADEN_WINDOW_DAYS,
@@ -22,7 +24,16 @@ from scout.constants import (
 )
 from scout.llm import StructuredOutputFailed, call_structured
 from scout.prompts import load_prompt
-from scout.schemas import PlanDraft, RunIssue, SearchPlan
+from scout.schemas import (
+    ClarificationInterrupt,
+    ClarificationResume,
+    ClarifyingQuestion,
+    PlanDraft,
+    QAPair,
+    RequestEcho,
+    RunIssue,
+    SearchPlan,
+)
 
 MAX_TITLE_CHARS = 60
 MAX_ALTERNATES = 4
@@ -210,36 +221,36 @@ def broaden_search(state: dict[str, Any]) -> dict:
         })
     else:
         loc = plan.location
-        new_loc: str | None
-        widened_from: str | None = plan.widened_from
-        if loc is None:
-            new_loc = None                      # already country-wide: stays country-wide
+        new_loc, geo_warnings, geo_assumptions = _widen_target(loc, state)
+        if new_loc == loc:
+            # Already country-wide: a last pass with the broadened plan, nothing to widen.
+            new_plan = plan.model_copy(update={"title_only": False, "date_range": BROADEN_WINDOW_DAYS,
+                                               "broaden_level": 2})
         else:
-            region = _region_from_relevant(state)
-            if _is_region_level(loc, state) or (region and region.casefold() == loc.casefold()):
-                new_loc = None
-                warnings.append(RunIssue(code="GEO_WIDENED_TO_COUNTRY",
-                                         message=f"{loc} is already region-level; searched country-wide"))
-            elif region:
-                new_loc = region
-            elif state.get("parent_region"):
-                new_loc = str(state["parent_region"])
-                assumptions.append(f"Search widened to {new_loc}, taken as the region containing {loc}")
-            else:
-                new_loc = None
-                warnings.append(RunIssue(code="GEO_WIDENED_TO_COUNTRY",
-                                         message=f"No parent region known for {loc}; searched country-wide"))
-            widened_from = loc
-            if new_loc:
-                warnings.append(RunIssue(code="GEO_WIDENED", message=f"Searched {new_loc} (widened from {loc})"))
-        new_plan = plan.model_copy(update={
-            "location": new_loc,
-            "widened_from": widened_from,
-            "title_only": False,
-            "date_range": BROADEN_WINDOW_DAYS,
-            "broaden_level": 2,
-        })
-        if new_loc != loc:
+            # Never widen the area on our own: ask first (interrupt #2). Pure computation above,
+            # so the node can safely re-run from its first line on resume.
+            decision, qa, issues = _ask_to_widen(state, loc or "", new_loc, level)
+            warnings += issues
+            if decision == "cancel":
+                return {"execution_status": "cancelled", "questions_and_answers": qa, "warnings": warnings}
+            if decision != "widen":
+                n = int(state.get("relevant_count") or 0)
+                warnings.append(RunIssue(code="AREA_KEPT",
+                                         message=f"Kept the search to {loc} as you asked; "
+                                                 f"{n} relevant postings found there"))
+                return {"widen_declined": True, "broaden_attempts": MAX_BROADEN,
+                        "questions_and_answers": qa, "warnings": warnings,
+                        "assumptions_made": [f"Search kept to {loc} (you chose not to widen)"]}
+            out["questions_and_answers"] = qa
+            warnings += geo_warnings
+            assumptions += geo_assumptions
+            new_plan = plan.model_copy(update={
+                "location": new_loc,
+                "widened_from": loc,
+                "title_only": False,
+                "date_range": BROADEN_WINDOW_DAYS,
+                "broaden_level": 2,
+            })
             out["confidence_cap"] = _lower_cap(state.get("confidence_cap"))
 
     new_plan = SearchPlan.model_validate(new_plan.model_dump())
@@ -255,3 +266,73 @@ def broaden_search(state: dict[str, Any]) -> dict:
     if assumptions:
         out["assumptions_made"] = assumptions
     return out
+
+
+def _widen_target(loc: str | None, state: dict[str, Any]) -> tuple[str | None, list[RunIssue], list[str]]:
+    """Pure: the area a level-2 pass *would* search (None = country-wide), with its notes."""
+    if loc is None:
+        return None, [], []
+    warnings: list[RunIssue] = []
+    assumptions: list[str] = []
+    region = _region_from_relevant(state)
+    if _is_region_level(loc, state) or (region and region.casefold() == loc.casefold()):
+        warnings.append(RunIssue(code="GEO_WIDENED_TO_COUNTRY",
+                                 message=f"{loc} is already region-level; searched country-wide (you agreed)"))
+        return None, warnings, assumptions
+    if region:
+        new_loc: str | None = region
+    elif state.get("parent_region"):
+        new_loc = str(state["parent_region"])
+        assumptions.append(f"Search widened to {new_loc}, taken as the region containing {loc} (you agreed)")
+    else:
+        warnings.append(RunIssue(code="GEO_WIDENED_TO_COUNTRY",
+                                 message=f"No parent region known for {loc}; searched country-wide (you agreed)"))
+        return None, warnings, assumptions
+    warnings.append(RunIssue(code="GEO_WIDENED", message=f"Searched {new_loc} (widened from {loc}, you agreed)"))
+    return new_loc, warnings, assumptions
+
+
+_YES = re.compile(r"(?i)^\s*(?:y|yes|yeah|yep|sure|ok|okay|widen|go ahead|please do)\b")
+_NO = re.compile(r"(?i)^\s*(?:n|no|nope|keep|don'?t|do not)\b")
+
+
+def widen_question(state: dict[str, Any], loc: str, new_loc: str | None, level: int) -> ClarificationInterrupt:
+    """Pure: the 'may I widen the area?' interrupt payload."""
+    thread_id = state.get("thread_id") or ""
+    wider = new_loc or COUNTRY_NAMES.get(state.get("country") or "", "the whole country")
+    n = int(state.get("relevant_count") or 0)
+    text = (f"I found only {n} relevant posting{'' if n == 1 else 's'} in {loc}. "
+            f"Should I also search all of {wider}?")
+    q = ClarifyingQuestion(id="q1", text=text[:200], reason_code="WIDEN_AREA",
+                           options=[f"Yes, search all of {wider}"[:60], f"No, keep {loc} only"[:60]],
+                           default_assumption=f"Keep {loc} only"[:120])
+    echo = RequestEcho(role=state.get("role"), location=state.get("location"), country=state.get("country"),
+                       seniority=state.get("seniority"), work_mode=state.get("work_mode"),
+                       requested_currency=state.get("requested_currency"), budget_note=state.get("budget_note"))
+    return ClarificationInterrupt(kind="widen_area", thread_id=thread_id, nonce=f"{thread_id}:widen:{level}",
+                                  attempt=1, request_echo=echo, questions=[q])
+
+
+def _ask_to_widen(state: dict[str, Any], loc: str, new_loc: str | None, level: int
+                  ) -> tuple[str, list[QAPair], list[RunIssue]]:
+    """Interrupt and read the answer -> ("widen" | "keep" | "cancel", qa, warnings)."""
+    payload = widen_question(state, loc, new_loc, level)
+    q = payload.questions[0]
+    resume: Any = interrupt(payload.model_dump())
+    issues: list[RunIssue] = []
+    try:
+        r = ClarificationResume.model_validate(resume)
+        if r.nonce != payload.nonce:
+            raise ValueError("nonce mismatch")
+        action, answer = r.action, (r.answers.get("q1") or "").strip()
+    except (ValidationError, ValueError, TypeError):
+        action, answer = "skip", ""
+        issues.append(RunIssue(code="INVALID_RESUME", message="Invalid answer to the widen question; kept the area"))
+    wider = (new_loc or "").casefold()
+    yes = (action == "answer" and bool(answer) and not _NO.match(answer)
+           and (bool(_YES.match(answer)) or (bool(wider) and wider in answer.casefold())))
+    decision = "cancel" if action == "cancel" else ("widen" if yes else "keep")
+    qa = [QAPair(question=q.text, answer=answer if action == "answer" else "", answered=bool(answer),
+                 default_applied=None if answer or action == "cancel" else q.default_assumption,
+                 question_id="q1", attempt=1)]
+    return decision, qa, issues

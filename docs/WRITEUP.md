@@ -2,34 +2,38 @@
 
 ## Architecture
 
-The agent is a LangGraph `StateGraph` with 13 nodes and 5 routing functions. It follows the brief's reference flow with one change: postings are labelled *before* the "Enough postings?" check. The target counts relevant postings, so relevance must be known first. Labelling runs as parallel batches of 15 through `Send`.
+The agent is a LangGraph `StateGraph` with 14 nodes and 7 routing functions. A small gate comes first: the fast model classifies the request, and greetings or off-topic messages get a short reply and end without a job search (it fails open). After that it follows the brief's reference flow with one change: postings are labelled *before* the "Enough postings?" check, because the target counts relevant postings.
 
-The main design rule is that **Python owns every number**. The LLM parses the request, chooses tool calls, labels postings and writes sentences. Dedupe, pay annualisation, quartiles, skill counts, confidence tags and the outlook are deterministic code. A typed audit checks every number in the model's prose against the analytics. Fields that fail twice fall back to template text.
+Step 4 of the brief (analyse with an LLM in batches) is the `screen_batch` fan-out. The fast model reads every posting, 15 per batch via `Send`, and labels relevance, seniority, skills, agency or direct employer, and pay period. The `merge_by_id` reducer and the `join_batches` node merge the results, and Python then counts the merged labels (shares, quartiles, recency, outlook). Batching is always on, so a market with more than 200 postings is the normal path (tested with 250). The split is deliberate: reading free text is where the model adds value; arithmetic is not, and counting in code makes the numbers repeatable and auditable.
 
-In `ScoutState`, parallel or repeated writers use reducers (append, a sum for `api_calls_used`, `merge_by_id` for batch labels), so batches never clash and nothing is counted twice. Raw postings stay in state. During fetching the model sees only a JSON summary of counts, at most 1,000 characters.
+So **Python owns every number**; the LLM parses, calls tools, labels and writes sentences. A typed audit checks every number in the prose against the analytics, with template text as the fallback.
 
-Tool calling is real: `search_jobs` is a `@tool` bound with `bind_tools`, and the model picks the title variant, page and window for each call. The tool enforces the plan and a budget of 9 calls per run (3 per pass).
+Parallel or repeated state writers use reducers, so batches never clash and nothing is counted twice. Tool calling is real: `search_jobs` is bound with `bind_tools`; the model sees only a compact JSON summary, and the tool enforces a budget of 9 calls per run.
+
+Each run also writes a four-page PDF built only from the brief's numbers. A `Store` remembers each user's currency and country. The same graph runs from the CLI or a local FastAPI page.
 
 ## Human-in-the-loop
 
-The pause is in the `clarify` node. Rules flag vague titles, regions instead of cities, shared city names and missing countries; an LLM check backs them up. On "Engineer, Texas" the agent asked two questions (whole state or a city; which kind of engineer). With "Austin" and "software" it produced a Software Engineer brief for Austin from 88 relevant postings. "Data Analyst, Bangalore" went straight through with no pause.
+There are two pauses, both `interrupt()` calls resumed with `Command(resume=...)` on the same `thread_id`, with `InMemorySaver` as the checkpointer.
 
-`interrupt()` sends a validated payload: 1–3 questions, each with a default, and a nonce built from the thread id and pause number. The graph is compiled with `InMemorySaver`, and the CLI resumes with `Command(resume=...)` on the same `thread_id`. On resume, only `clarify` re-runs from its first line, so nothing with side effects comes before `interrupt()`. A wrong nonce is treated as "skip" with a warning. The user can answer, skip or cancel. There are at most two pauses. The second happens only if a location problem is still unresolved or the answer changed the request. A vague answer is not asked again: the default is applied, logged as an assumption, and every confidence tag is capped at Medium. A clarification golden set scored 20/20: no pause on 10 clear requests, one pause on each of 10 ambiguous ones.
+The first is in `clarify`. Rules flag vague titles, regions instead of cities, shared city names and missing countries; an LLM check backs them up. On "Engineer, Texas" the agent asked two questions (whole state or a city; which kind of engineer); "Austin" and "software" gave a brief from 88 relevant postings. Each question has a default, and the payload carries a nonce. On resume only `clarify` re-runs from its first line, so nothing with side effects precedes `interrupt()`. The user can answer, skip or cancel. There are at most two clarification pauses, and a vague answer is not asked again: the default is applied, logged, and confidence is capped at Medium. A golden set scored 20/20.
+
+The second guards the search area. Broadening level 1 stays inside the area. Level 2 would widen it, so `broaden_search` first asks: "I found only N relevant postings in X. Should I also search all of Y?" Yes widens (confidence capped at Medium); no keeps the brief to X with an `AREA_KEPT` warning; cancel ends the run. The optional plan-approval pause is not built.
 
 ## Failure modes
 
-- **Pay is thin outside the US.** JSearch has no structured salary, so pay is parsed from description text. Bangalore: 8 usable salaries, 12.6% disclosure, so the band is Low confidence. Austin: 28 salaries, 36.4% disclosure, Medium confidence.
-- **Skills are undercounted.** The labeller sees the first 1,500 characters of each description. In a 15-posting spot check, 3 postings had no skills because their opening text was a company introduction.
-- **Labels are imperfect.** The same spot check agreed with my judgement on relevance 13/15, agency flags 15/15 and seniority 14/15.
-- **The outlook is a proxy.** It uses employer counts, agency share and posting age. It has no candidate-supply data. Its thresholds (15 direct employers, 35% stale) are my judgement, checked on few markets. Only Competitive can reach High confidence.
-- **One source, exact dedupe only.** Coverage depends on Google for Jobs. Differently worded copies of the same job are counted twice.
-- **Paused runs are in memory** and a restart loses them. Adzuna and the non-Meta providers are tested offline only.
+- **Pay is thin outside the US.** JSearch has no structured salary, so pay is parsed from text. Bangalore: 8 usable salaries, 12.6% disclosure, Low confidence. Austin: 28 salaries, 36.4%, Medium.
+- **Skills are undercounted.** The labeller sees the first 1,500 characters. In a 15-posting spot check, 3 had no skills because they opened with a company introduction.
+- **Labels are imperfect.** The spot check agreed on relevance 13/15, agency 15/15 and seniority 14/15.
+- **The outlook is a proxy.** It uses employer counts, agency share and posting age, with no candidate-supply data. Its thresholds are my judgement, checked on few markets.
+- **One source, exact dedupe only.** Differently worded copies of one job are counted twice.
+- **State is in memory.** Paused and in-progress runs are lost on restart (finished web runs reload from disk). Stop acts after the current step. Adzuna and the non-Meta providers are tested offline only.
 
 ## What's next
 
-1. A persistent checkpointer (SQLite or Postgres) and a small web page that handles the pause.
+1. A persistent checkpointer (SQLite or Postgres) so paused and in-progress web runs survive a restart.
 2. Adzuna as a second live source, with cross-source dedupe.
 3. Skill extraction from the full description.
 4. A larger evaluation set: more hand-checked labels across markets, plus golden briefs as regression tests.
-5. A `Store` for user preferences (currency, default country) and the optional plan-approval pause.
+5. The optional plan-approval pause.
 6. Back-testing the outlook thresholds against real time-to-fill data.

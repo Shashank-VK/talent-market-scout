@@ -332,7 +332,7 @@ def _parse_with_llm(text: str) -> tuple[IntakeParse | None, list[RunIssue], list
 # =============================================================================
 # The node
 # =============================================================================
-def intake(state: ScoutState, config: RunnableConfig, *, store: Any = None) -> dict:
+def intake(state: ScoutState, config: RunnableConfig, *, store=None) -> dict:  # noqa: ANN001 - unannotated so LangGraph injects the store
     """N1: guard -> normalise -> budget split -> IntakeParse -> alias map -> precedence (§4.2, §4.9)."""
     cfg = (config or {}).get("configurable", {}) if isinstance(config, dict) else {}
     thread_id = str(cfg.get("thread_id") or state.get("thread_id") or "")

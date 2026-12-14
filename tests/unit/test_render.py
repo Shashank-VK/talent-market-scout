@@ -117,7 +117,8 @@ def test_export_writes_four_utf8_files():
     out = render_export(st)
     assert out["execution_status"] == "completed_with_warnings"          # template narrative warning
     paths = {k: Path(v) for k, v in out["export_paths"].items()}
-    assert set(paths) == {"json", "md", "transcript", "evidence"}
+    assert set(paths) == {"json", "md", "transcript", "evidence", "pdf"}
+    assert paths["pdf"].read_bytes().startswith(b"%PDF")
     folder = Path(get_settings().scout_output_dir) / "t-1"
     assert all(p.parent == folder and p.exists() for p in paths.values())
     data = json.loads(paths["json"].read_text(encoding="utf-8"))

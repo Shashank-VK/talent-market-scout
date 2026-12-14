@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fakes import FakeLLM, make_factory, make_label, make_posting
 
 from scout import llm
@@ -10,6 +11,22 @@ from scout.nodes.plan import broaden_search, build_plan, plan_search
 from scout.schemas import PlanDraft, SearchPlan
 
 BASE = {"role": "Data Analyst", "location": "Bangalore", "country": "in"}
+
+
+@pytest.fixture
+def answer(monkeypatch):
+    """Answer the 'widen the area?' interrupt: answer("yes") / answer("no") / answer(None) = skip."""
+    asked: list[dict] = []
+
+    def set_reply(text, action="answer"):
+        def fake_interrupt(payload):
+            asked.append(payload)
+            if text is None:
+                return {"nonce": payload["nonce"], "action": "skip", "answers": {}}
+            return {"nonce": payload["nonce"], "action": action, "answers": {"q1": text}}
+        monkeypatch.setattr("scout.nodes.plan.interrupt", fake_interrupt)
+        return asked
+    return set_reply
 
 
 def _install(*responses):
@@ -108,7 +125,8 @@ def _level2_state(**kw):
     return state
 
 
-def test_ut_brd_02_level2_region_from_relevant_postings():
+def test_ut_brd_02_level2_region_from_relevant_postings(answer):
+    answer("yes")
     out = broaden_search(_level2_state())
     plan = out["search_plan"]
     assert plan.location == "Karnataka"        # Maharashtra has more postings, but none relevant
@@ -119,7 +137,8 @@ def test_ut_brd_02_level2_region_from_relevant_postings():
     assert "messages" not in out
 
 
-def test_ut_brd_02b_level2_parent_region_then_country():
+def test_ut_brd_02b_level2_parent_region_then_country(answer):
+    answer("yes")
     out = broaden_search(_level2_state(batch_results={}, parent_region="Karnataka"))
     assert out["search_plan"].location == "Karnataka"
     assert any("Karnataka" in a for a in out["assumptions_made"])
@@ -131,7 +150,8 @@ def test_ut_brd_02b_level2_parent_region_then_country():
     assert out["confidence_cap"] == "Medium"
 
 
-def test_ut_brd_02c_region_level_request_widens_to_country():
+def test_ut_brd_02c_region_level_request_widens_to_country(answer):
+    answer("yes")
     state = _level2_state(location="Karnataka", search_plan=_plan(location="Karnataka", broaden_level=1))
     out = broaden_search(state)
     assert out["search_plan"].location is None
@@ -142,7 +162,40 @@ def test_ut_brd_02c_region_level_request_widens_to_country():
     assert out["search_plan"].location is None
 
 
-def test_ut_brd_03_cap_never_raised_and_no_message():
+def test_ut_brd_03_cap_never_raised_and_no_message(answer):
+    answer("yes")
     out = broaden_search(_level2_state(confidence_cap="Low"))
     assert out["confidence_cap"] == "Low"
     assert "messages" not in out
+
+
+def test_ut_brd_04_area_is_never_widened_without_asking(answer):
+    asked = answer("no")
+    out = broaden_search(_level2_state(relevant_count=7))
+    assert len(asked) == 1 and asked[0]["kind"] == "widen_area"
+    q = asked[0]["questions"][0]
+    assert "only 7" in q["text"] and "Karnataka" in q["text"] and "Hubballi" in q["default_assumption"]
+    assert out["widen_declined"] is True and "search_plan" not in out
+    assert any(w.code == "AREA_KEPT" for w in out["warnings"])
+    assert not any(w.code.startswith("GEO_WIDENED") for w in out["warnings"])
+
+
+def test_ut_brd_04b_skip_keeps_area_and_yes_variants_widen(answer):
+    answer(None)
+    assert broaden_search(_level2_state())["widen_declined"] is True
+    for reply in ("Yes, search all of Karnataka", "ok", "karnataka please"):
+        answer(reply)
+        assert broaden_search(_level2_state())["search_plan"].location == "Karnataka"
+    answer("No, keep Hubballi only")
+    assert broaden_search(_level2_state())["widen_declined"] is True
+
+
+def test_ut_brd_04c_cancel_ends_the_run(answer):
+    answer("", action="cancel")
+    assert broaden_search(_level2_state())["execution_status"] == "cancelled"
+
+
+def test_ut_brd_04d_country_wide_search_asks_nothing(answer):
+    asked = answer("yes")
+    out = broaden_search(_level2_state(search_plan=_plan(location=None, broaden_level=1)))
+    assert asked == [] and out["search_plan"].broaden_level == 2

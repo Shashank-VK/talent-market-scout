@@ -131,6 +131,10 @@ def _report(values: dict[str, Any]) -> int:
             print(f"  ⚠️ {w.code}: {w.message}")
         print(f"\nStatus: {status}")
         return 0
+    reply = (values.get("assistant_reply") or "").strip()
+    if status == "stopped_not_a_job" and reply:
+        print(f"\n{reply}")
+        return 1
     print(f"\n{STOP_TEXT.get(status, f'Run ended with status {status}.')}")
     issues = list(values.get("errors") or []) or list(values.get("warnings") or [])[-3:]
     for i in issues:
@@ -152,7 +156,10 @@ def run(request: str, user: str = "local", answers: dict[str, Any] | None = None
 
     from scout.graph import build_graph, run_config
 
-    graph = graph if graph is not None else build_graph()
+    if graph is None:
+        from scout.store import default_store
+
+        graph = build_graph(store=default_store())   # remembers currency / country per --user
     thread_id = str(uuid.uuid4())
     config = run_config(thread_id)
     print(f"Researching: {text}  (thread {thread_id})")

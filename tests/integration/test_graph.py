@@ -39,6 +39,11 @@ def _resume(graph, cfg, payload):
     return graph.get_state(cfg)
 
 
+def _yes(snap):
+    intr = snap.interrupts[0].value
+    return {"nonce": intr["nonce"], "action": "answer", "answers": {"q1": intr["questions"][0]["options"][0]}}
+
+
 def test_it01_clear_request_straight_through():
     model, src = ScenarioLLM(), FakeSource()
     _install(model, src)
@@ -121,7 +126,10 @@ def test_it05_niche_broadens_exactly_twice():
     src = FakeSource(per_call=lambda q, p: counts[p], city="Manchester", region="North West England",
                      country_code="GB")
     _install(model, src)
-    snap, _ = _run(build_graph(), {"user_request": "COBOL Developer, Manchester"})
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "COBOL Developer, Manchester"})
+    assert snap.interrupts and snap.interrupts[0].value["kind"] == "widen_area"   # asks before widening
+    snap = _resume(g, cfg, _yes(snap))
     v = snap.values
     assert v["broaden_attempts"] == 2
     assert len(v["search_plans_used"]) == 3
@@ -139,7 +147,9 @@ def test_it05b_small_town_widens_to_parent_region_not_country():
                                            parent_region="Karnataka"))
     src = FakeSource(per_call=lambda q, p: 0 if p < 3 else 8, city="Hubballi", region="Karnataka")
     _install(model, src)
-    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Hubballi"})
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Data Analyst, Hubballi"})
+    snap = _resume(g, cfg, _yes(snap))
     v = snap.values
     last = v["search_plans_used"][-1]
     assert last.broaden_level == 2 and last.location == "Karnataka"
@@ -160,7 +170,10 @@ def test_it06_many_postings_batched_send():
 def test_it13_zero_relevant_gives_no_data_brief_without_llm_narrative():
     model = ScenarioLLM(label_fn=lambda pid, text: PostingLabel(pid=pid, relevance="irrelevant"))
     _install(model, FakeSource(per_call=lambda q, p: 10))
-    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Data Analyst, Bangalore"})
+    assert snap.interrupts[0].value["kind"] == "widen_area"
+    snap = _resume(g, cfg, _yes(snap))
     v = snap.values
     assert v["market_brief"].hiring_outlook.label == "Hard to fill"
     assert "BriefNarrative" not in model.calls
@@ -229,3 +242,80 @@ def test_live_fix_broadened_pass_never_resends_same_source_request():
     sent = [(q.title.lower(), q.where, q.page, "all" if q.max_days_old > 30 else "month") for q in src.queries]
     assert len(sent) == len(set(sent)), sent
     assert any("DUPLICATE_QUERY" in str(m.content) for m in snap.values["messages"] if isinstance(m, ToolMessage))
+
+
+def test_it05c_declining_to_widen_reports_what_was_found_in_the_area():
+    """The area is the user's: if they say no, no wider search runs and the brief covers only that area."""
+    model = ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Hubballi", country="in",
+                                           parent_region="Karnataka"))
+    src = FakeSource(per_call=lambda q, p: 2, city="Hubballi", region="Karnataka")
+    _install(model, src)
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Data Analyst, Hubballi"})
+    intr = snap.interrupts[0].value
+    assert intr["kind"] == "widen_area" and "Karnataka" in intr["questions"][0]["text"]
+    calls_before = snap.values["api_calls_used"]
+    snap = _resume(g, cfg, {"nonce": intr["nonce"], "action": "answer", "answers": {"q1": "No, keep Hubballi only"}})
+    v = snap.values
+    assert not snap.interrupts and v["execution_status"] in ("completed", "completed_with_warnings")
+    assert v["api_calls_used"] == calls_before                      # no further searches
+    assert all(pl.location == "Hubballi" for pl in v["search_plans_used"])
+    assert not v["market_brief"].search_scope.widened
+    assert any(w.code == "AREA_KEPT" for w in v["warnings"])
+
+
+def test_it06b_more_than_200_postings_all_screened_in_batches():
+    """Edge case from the brief: >200 postings. Every one is labelled, 15 per `Send` batch, merged once."""
+    model, src = ScenarioLLM(), FakeSource(per_call=lambda q, p: 250)
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    assert len(v["unique_postings"]) >= 250
+    n = len(v["unique_postings"])
+    assert len(v["batch_results"]) == n and v["screened_count"] == n
+    assert model.calls.count("BatchLabels") == -(-n // 15)     # ceil(n / 15): 17 for 250
+    assert v["market_brief"].run_notes.funnel.screened == n
+    assert v["execution_status"] in ("completed", "completed_with_warnings")
+
+
+def test_it17_store_remembers_currency_across_runs_and_restarts(tmp_path):
+    """Bonus: long-term memory. Run 1 asks for USD; run 2 (a fresh store loaded from the same file,
+    as after a restart) gets USD without asking. Explicit text in a request still wins."""
+    from scout.store import JsonFileStore
+
+    path = tmp_path / "prefs.json"
+    model, src = ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Bangalore", country="in",
+                                                parent_region="Karnataka", currency="USD")), FakeSource()
+    _install(model, src)
+    snap, _ = _run(build_graph(store=JsonFileStore(path)), {"user_request": "Data Analyst, Bangalore, in USD",
+                                                            "user_id": "u1"}, tid="s1")
+    assert snap.values["requested_currency"] == "USD"
+    assert path.is_file()
+
+    model2 = ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Bangalore", country="in",
+                                            parent_region="Karnataka"))
+    _install(model2, FakeSource())
+    store2 = JsonFileStore(path)                                   # "restart": reload from disk
+    snap2, _ = _run(build_graph(store=store2), {"user_request": "Data Analyst, Bangalore", "user_id": "u1"}, tid="s2")
+    assert snap2.values["requested_currency"] == "USD"
+    assert snap2.values.get("preferences_applied", {}).get("requested_currency") == "stored"
+
+    _install(ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Bangalore", country="in")), FakeSource())
+    snap3, _ = _run(build_graph(store=JsonFileStore(path)), {"user_request": "Data Analyst, Bangalore",
+                                                             "user_id": "someone-else"}, tid="s3")
+    assert snap3.values.get("requested_currency") in (None, "")      # preferences are per user
+
+
+def test_it_gate_off_topic_ends_with_reply_and_no_search():
+    from scout.schemas import GateVerdict
+
+    model, src = ScenarioLLM(gate=GateVerdict(kind="off_topic", reason="coding request")), FakeSource()
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "can you code me a calculator?"}, tid="gate1")
+    v = snap.values
+    assert not snap.interrupts
+    assert v["execution_status"] == "stopped_not_a_job"
+    assert v["gate_kind"] == "off_topic" and v["assistant_reply"].strip()
+    assert any(w.code == "NOT_A_JOB" for w in v["warnings"])
+    assert src.queries == [] and "fetch" not in model.calls and "IntakeParse" not in model.calls
+    assert model.calls == ["GateVerdict", "GateReply"]

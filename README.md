@@ -1,6 +1,6 @@
 # Talent Market Scout
 
-A LangGraph agent that turns a hiring request such as "Data Analyst, Bangalore" into a short market brief built from real job postings. If the request is vague, it pauses and asks 1–3 questions, then resumes on the same thread. It then plans a search, lets the model call a jobs API through a real LangChain tool, removes duplicates, and labels the postings in parallel batches. Python computes every number: posting counts, recency, top employers, the salary band, skill shares, confidence tags and the hiring outlook. The model writes only the prose around those numbers, and an audit checks that prose against the figures. The output is a Pydantic `MarketBrief`, saved as JSON and Markdown, with a clarification transcript and an evidence CSV.
+A LangGraph agent that turns a hiring request such as "Data Analyst, Bangalore" into a short market brief built from real job postings. Requests that aren't about hiring get a short reply and no search. If the request is vague, it pauses and asks 1–3 questions, then resumes on the same thread. It then plans a search, lets the model call a jobs API through a real LangChain tool, and removes duplicates. An LLM then reads every posting in parallel batches and labels it (relevance, seniority, skills, agency or direct employer, pay period). Python counts those labels and computes every number: posting counts, recency, top employers, the salary band, skill shares, confidence tags and the hiring outlook. So the model does two jobs, labelling postings and writing the prose around the numbers, and an audit checks that prose against the figures. The output is a Pydantic `MarketBrief`, saved as JSON, Markdown and a four-page PDF report, with a clarification transcript and an evidence CSV. It runs from the command line or a local web UI.
 
 Job data: JSearch (Google for Jobs) via RapidAPI.
 
@@ -9,12 +9,14 @@ Job data: JSearch (Google for Jobs) via RapidAPI.
 ## Contents
 
 - [Quick start](#quick-start)
+- [Web UI](#web-ui)
 - [How a run works](#how-a-run-works)
 - [The graph](#the-graph)
 - [State](#state)
 - [Human in the loop](#human-in-the-loop)
 - [Tool calling](#tool-calling)
 - [How the numbers stay grounded](#how-the-numbers-stay-grounded)
+- [Long-term memory](#long-term-memory)
 - [Configuration](#configuration)
 - [Tests](#tests)
 - [Samples](#samples)
@@ -48,16 +50,38 @@ To answer the pause without typing (for scripts and demos), pass the answers as 
 uv run scout run "Engineer, Texas" --answers '{"q1":"Austin","q2":"software"}'
 ```
 
-Each run writes four files to `outputs/<thread_id>/`:
+`--user ID` picks whose stored preferences to use (default `local`; see [Long-term memory](#long-term-memory)).
+
+Each completed run writes five files to `outputs/<thread_id>/`:
 
 | File | Contents |
 |---|---|
 | `brief.json` | The full `MarketBrief` (Pydantic model dump) |
 | `brief.md` | The same brief as readable Markdown |
+| `brief.pdf` | A four-page report: cover with the outlook and headline numbers; charts (funnel, salary band, seniority mix, recency); what to post (skills, employers, titles); insights with confidence and method notes. Built only from the `MarketBrief` numbers (reportlab and matplotlib). If the PDF fails, the run still completes with a `PDF_EXPORT_FAILED` warning. |
 | `transcript.md` | Questions asked and answers given |
-| `evidence.csv` | The postings cited as evidence (id, title, company, date, URL) |
+| `evidence.csv` | The relevant postings analysed (id, title, company, date, URL) |
+
+Runs started from the web UI also get `steps.json`, the list of progress steps, written by the web server so a reopened run can show how it was made. It is not part of the brief.
 
 The CLI exits with code 0 when a brief was produced and 1 otherwise (cancelled, not a job request, unsupported market, or failed).
+
+---
+
+## Web UI
+
+```bash
+uv run scout web            # or: uv run scout web --port 8080
+```
+
+Then open http://127.0.0.1:8000. It is FastAPI plus one plain HTML/JS page, with no build step, and it drives the same compiled graph as the CLI.
+
+- **Chat layout.** Type a request; past runs are listed in a sidebar. Finished runs reload from `outputs/`, so the history survives a server restart.
+- **Live progress.** A progress bar with a percentage, the current stage and an estimated time left, all estimated from the node updates the graph streams. A **Stop** button ends the run after its current step.
+- **Questions inline.** When the graph pauses (clarifying questions, or the "widen the area?" question) the questions appear in the chat. Answers go back as `Command(resume=...)` on the same thread, exactly as in the CLI.
+- **The brief.** Rendered in the page, with downloads for the PDF report, JSON, Markdown, transcript and evidence CSV.
+- **Display currency.** The pay band can be shown in another currency. Rates come from a public endpoint that needs no key (open.er-api.com); only the three-letter currency code is sent, and rates are cached for 24 hours. This is display only: the brief and its files are never converted.
+- **Preferences.** Web runs use the user id `web` for stored preferences.
 
 ---
 
@@ -65,12 +89,15 @@ The CLI exits with code 0 when a brief was produced and 1 otherwise (cancelled, 
 
 | Step | What happens | Nodes |
 |---|---|---|
-| 1. Intake | Parse the request into role, location, country, seniority, work mode and currency. Only the request text goes to the model. | `intake` |
+| 0. Gate | Is this a hiring request at all? A pure greeting ("hi", "thanks") is caught by a regex; anything else goes to the fast model, which classifies it as hiring, greeting, off-topic or unclear. Greetings and off-topic requests get a short reply from the reasoning model (or a fixed template if that call fails) saying Scout only researches hiring markets for one role in one place, and the run ends with status `stopped_not_a_job` without any job search. Hiring and unclear requests continue. If the classifier fails, the request continues (fails open). | `gate_request` |
+| 1. Intake | Parse the request into role, location, country, seniority, work mode and currency. Only the request text goes to the model. Stored preferences fill gaps the request leaves. | `intake` |
 | 2. Clarify | Rules check for a vague title ("Engineer"), a region instead of a city ("Texas"), a city name shared by several countries, a missing country, more than one role, or a request that isn't a job. An LLM check backs up the rules. If anything fires, the graph pauses with 1–3 questions and resumes with the answers. | `assess_request`, `clarify` |
 | 3. Plan and fetch | The model drafts title variants. Python sets the location, the date window (60 days on the first pass) and the target (60 relevant postings). The model then calls `search_jobs` itself, one call per turn, inside a call budget. | `plan_search`, `fetch_agent`, `tools` |
-| 4. Dedupe and label | Exact-key deduplication, then parallel batches of 15 postings sent with LangGraph's `Send`. A fast model labels each posting: relevance, agency or direct employer, seniority, pay period and skills. | `dedupe`, `screen_batch`, `join_batches` |
-| 5. Enough postings? | If fewer than 60 relevant postings were found, broaden and fetch again, at most twice. Level 1 adds title variants, matches on the full description and widens the window to 90 days. Level 2 widens the area to the parent region. After that the run continues with what it has and says so in the brief. | `broaden_search` |
-| 6. Analyse and write | Python computes demand, recency, employers, pay, skills, seniority, confidence tags and the outlook. The reasoning model writes the summary and insight sentences from those figures. A typed number audit checks the prose, and failing fields fall back to template text. | `aggregate`, `write_brief`, `render_export` |
+| 4. Dedupe and analyse with the LLM in batches | Exact-key deduplication, then the `screen_batch` fan-out: every posting is sent, 15 per batch, through LangGraph's `Send`, and the fast model labels each one for relevance, seniority, skills, agency or direct employer, and pay period. The `merge_by_id` reducer and the `join_batches` node merge the batch results. Python then counts the merged labels (step 6). Batching is always on, so a market with more than 200 postings is the normal path, not a special case (tested with 250). | `dedupe`, `screen_batch`, `join_batches` |
+| 5. Enough postings? | If fewer than 60 relevant postings were found, broaden and fetch again, at most twice. Level 1 adds title variants, matches on the full description and widens the window to 90 days, inside the same area. Level 2 would widen the area (to the region, or country-wide), so it first pauses and asks: "I found only N relevant postings in X. Should I also search all of Y?" Yes widens the search and caps confidence at Medium. No (or skip) stops searching; the brief covers only X and says so. Cancel ends the run. After that the run continues with what it has and says so in the brief. | `broaden_search` |
+| 6. Analyse and write | Python counts the merged labels and computes demand, recency, employers, pay, skills, seniority, confidence tags and the outlook. The reasoning model writes the summary and insight sentences from those figures. A typed number audit checks the prose, and failing fields fall back to template text. The files, including the PDF report, are written last. | `aggregate`, `write_brief`, `render_export` |
+
+Step 4 is where the LLM analyses the postings: it reads every one, because judging relevance, seniority and skills from free text is what a model is good at. It does not do the arithmetic. Shares, quartiles, recency and the outlook are counted in Python from the merged labels, so the numbers are repeatable and can be audited against the labels and the evidence CSV.
 
 Labelling happens before the "enough postings?" check. The brief counts *relevant* postings, so the agent can only decide whether it has enough after it knows which postings are relevant.
 
@@ -89,6 +116,7 @@ config:
 ---
 graph TD;
 	__start__([<p>__start__</p>]):::first
+	gate_request(gate_request)
 	intake(intake)
 	assess_request(assess_request)
 	clarify(clarify)
@@ -103,18 +131,22 @@ graph TD;
 	write_brief(write_brief)
 	render_export(render_export)
 	__end__([<p>__end__</p>]):::last
-	__start__ --> intake;
+	__start__ --> gate_request;
 	aggregate --> write_brief;
 	assess_request -.-> __end__;
 	assess_request -.-> clarify;
 	assess_request -.-> plan_search;
-	broaden_search --> fetch_agent;
+	broaden_search -.-> __end__;
+	broaden_search -.-> aggregate;
+	broaden_search -.-> fetch_agent;
 	clarify -.-> __end__;
 	clarify -.-> assess_request;
 	dedupe -.-> join_batches;
 	dedupe -.-> screen_batch;
 	fetch_agent -.-> dedupe;
 	fetch_agent -.-> tools;
+	gate_request -.-> __end__;
+	gate_request -.-> intake;
 	intake --> assess_request;
 	join_batches -.-> __end__;
 	join_batches -.-> aggregate;
@@ -129,7 +161,7 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-13 nodes and 5 routing functions. The two decisions the brief asks for are `route_after_assess` ("Request clear?") and `route_after_fetch` ("Enough postings?"). The routing table is in [`docs/graph.md`](docs/graph.md).
+14 nodes and 7 routing functions. The two decisions the brief asks for are `route_after_assess` ("Request clear?") and `route_after_fetch` ("Enough postings?"). `route_after_gate` ends greetings and off-topic requests before intake, and `route_after_broaden` handles the answer to the "widen the area?" pause. The routing table is in [`docs/graph.md`](docs/graph.md).
 
 `join_batches` is a node, not a conditional edge on `screen_batch`. An edge on `screen_batch` would run inside each parallel task before the other batches had merged, so it could not see the total.
 
@@ -141,7 +173,8 @@ graph TD;
 
 | Group | Main fields | Reducer |
 |---|---|---|
-| Intake | `user_request`, `role`, `location`, `country`, `seniority`, `work_mode`, `requested_currency`, `parent_region` | overwrite |
+| Gate | `gate_kind`, `assistant_reply` | overwrite |
+| Intake | `user_request`, `user_id`, `role`, `location`, `country`, `seniority`, `work_mode`, `requested_currency`, `parent_region`, `preferences_applied` | overwrite |
 | Clarification | `is_ambiguous`, `clarifying_questions`, `clarification_attempts`, `clarify_action`, `confidence_cap` | overwrite |
 | | `questions_and_answers`, `assumptions_made` | append (`operator.add`) |
 | Run | `thread_id`, `execution_status`, `run_timestamp` | overwrite |
@@ -151,7 +184,7 @@ graph TD;
 | Fetching | `messages` (the tool-calling conversation) | `add_messages` |
 | | `raw_postings`, `fetch_log`, `market_totals` | append |
 | | `api_calls_used` | sum (`operator.add` on int) |
-| | `api_call_budget`, `search_attempt`, `broaden_attempts`, `fetch_turns_this_pass`, `fatal_fetch_error` | overwrite |
+| | `api_call_budget`, `search_attempt`, `broaden_attempts`, `fetch_turns_this_pass`, `fatal_fetch_error`, `widen_declined` | overwrite |
 | Dedupe | `unique_postings`, `duplicates_removed`, `multi_location_merged`, `missing_id_removed` | overwrite (recomputed from all raw postings each pass) |
 | Labelling | `batch_results` (posting id → label), `screened_ids` | `merge_by_id` (dict union keyed by posting id; idempotent) |
 | | `batch_errors` | append |
@@ -166,14 +199,16 @@ Raw postings live in state for the analytics code. The model never sees them dur
 
 | Part | How it works |
 |---|---|
-| Where it pauses | The `clarify` node calls `interrupt()` with a validated `ClarificationInterrupt`: the thread id, a nonce, the pause number, an echo of the parsed request, and 1–3 questions. Each question has options where useful and a stated default. |
+| Where it pauses | Two places. (1) The `clarify` node calls `interrupt()` with a validated `ClarificationInterrupt`: the thread id, a nonce, the pause number, an echo of the parsed request, and 1–3 questions. Each question has options where useful and a stated default. (2) `broaden_search` pauses before it would widen the search area (`kind="widen_area"`, see below). |
 | Checkpointer | The graph compiles with LangGraph's `InMemorySaver`. A paused run is stored under its `thread_id`. |
 | Resume | The client sends `Command(resume=ClarificationResume)` on the same `thread_id`. Only the `clarify` node runs again, from its first line. Earlier nodes come from the checkpoint. So the payload is built purely and nothing with side effects runs before `interrupt()`. |
-| Nonce | `"{thread_id}:clarify:{attempt}"`. It is the same when the node re-runs and changes for every new pause. A resume with the wrong nonce, or with an answer for a question that wasn't asked, is treated as "skip": defaults are applied and an `INVALID_RESUME` warning is logged. |
+| Nonce | `"{thread_id}:clarify:{attempt}"` (`"{thread_id}:widen:{level}"` for the widen question). It is the same when the node re-runs and changes for every new pause. A resume with the wrong nonce, or with an answer for a question that wasn't asked, is treated as "skip": defaults are applied and an `INVALID_RESUME` warning is logged. |
 | Actions | `answer` (partial answers allowed; unanswered questions take their default), `skip` (all defaults), `cancel` (the run ends with status `cancelled`). |
-| At most 2 pauses | After the first answer, `assess_request` checks the request again. It pauses a second time only if a location problem is still unresolved (no location, unknown country, a city shared by several countries, remote with no country), or if the answer changed the role or location and a new rule fires. A vague answer does not trigger another question. The agent applies the default, logs the assumption in the run notes, and caps every confidence tag at Medium. |
-| CLI | `scout run` streams progress and reads the pause from `graph.get_state(config).interrupts`. It prints the questions with their defaults and reads answers inline. Press Enter for the default, type `/skip` for all defaults or `/cancel` to stop. Answers over 300 characters are asked for again without touching the graph. With `--answers '{...}'` the CLI answers from JSON instead. |
-| Clean stops | A request that isn't a job, or a country the job source doesn't cover, ends the run with a clear message and no brief. |
+| At most 2 clarification pauses | After the first answer, `assess_request` checks the request again. It pauses a second time only if a location problem is still unresolved (no location, unknown country, a city shared by several countries, remote with no country), or if the answer changed the role or location and a new rule fires. A vague answer does not trigger another question. The agent applies the default, logs the assumption in the run notes, and caps every confidence tag at Medium. |
+| Area is never widened without asking | Broadening level 1 stays inside the requested area. Level 2 would widen it (to the region, or country-wide), so `broaden_search` first pauses with one question: "I found only N relevant postings in X. Should I also search all of Y?" **Yes** widens the search, and every confidence tag is capped at Medium. **No** or **skip** stops searching: the brief covers only X, records an `AREA_KEPT` warning, and its confidence follows the thin-data rules (Low or Medium). **Cancel** ends the run with status `cancelled`. `route_after_broaden` sends the run to END, `aggregate` or `fetch_agent` accordingly. The question is pure computation before `interrupt()`, so the node can safely re-run on resume. If the area is already country-wide there is nothing to widen and no pause. |
+| CLI | `scout run` streams progress and reads the pause from `graph.get_state(config).interrupts`. It prints the questions with their defaults and reads answers inline. Press Enter for the default, type `/skip` for all defaults or `/cancel` to stop. Answers over 300 characters are asked for again without touching the graph. With `--answers '{...}'` the CLI answers from JSON instead. The web UI shows the same questions in the chat and resumes the same thread. |
+| Clean stops | A greeting or off-topic message (caught by `gate_request`), a request that isn't a job, or a country the job source doesn't cover ends the run with a clear message and no brief. |
+| Not built | The optional plan-approval pause (approve the search plan before fetching). |
 
 ---
 
@@ -242,6 +277,19 @@ The LLM can never change the label; `write_brief` copies it from the analytics. 
 
 ---
 
+## Long-term memory
+
+The graph is compiled with a LangGraph `Store` for user preferences. `JsonFileStore` ([`src/scout/store.py`](src/scout/store.py)) is LangGraph's `InMemoryStore`, saved to `.cache/preferences.json` after every write, so preferences survive between CLI runs and web-server restarts.
+
+- **Read.** `intake` reads `("users", user_id, "preferences")`. A stored currency is used when the request names none; a stored country is used when the request has no country (or to pick between same-named cities). `preferences_applied` in state records which stored values were used.
+- **Write.** After a completed run, `render_export` stores the currency the user asked for and the country the run used.
+- **Precedence.** Explicit request text wins, then a clarification answer, then the stored value, then the default.
+- **Per user.** `--user ID` on the CLI (default `local`); the web UI uses `web`.
+
+Tested in `test_it17`: a second run, with a fresh store loaded from the same file, picks up the currency from the first, and a different user id gets nothing.
+
+---
+
 ## Configuration
 
 Copy `.env.example` to `.env`. Never commit `.env`.
@@ -272,7 +320,7 @@ Copy `.env.example` to `.env`. Never commit `.env`.
 uv run pytest -q -p no:warnings
 ```
 
-483 tests, all offline, in about 20 seconds. They use fake models and recorded HTTP fixtures, so no keys or quota are needed. They cover the routing functions, reducers, the interrupt and resume protocol (nonce, skip, cancel, invalid resume), the tool's budget gate, dedupe keys, pay parsing and annualisation, confidence tags, every outlook row, the number audit and the full compiled graph. Live tests are marked `live` and run only with `SCOUT_LIVE=1`.
+531 tests, all offline, in about 30 seconds. They use fake models and recorded HTTP fixtures, so no keys or quota are needed. They cover the off-topic gate, the routing functions, reducers, the interrupt and resume protocol (nonce, skip, cancel, invalid resume, and the widen-area question: yes, no, cancel), the tool's budget gate, dedupe keys, pay parsing and annualisation, confidence tags, every outlook row, the number audit, the PDF report, the preference store, the web API (start, pause and resume, stop, history, downloads, currency rates) and the full compiled graph. One graph test runs a market with 250 postings and checks that every one is labelled, in batches of 15, and counted once. Live tests are marked `live` and run only with `SCOUT_LIVE=1`.
 
 Two live checks were run by hand, with the scripts in `scripts/`:
 
@@ -283,7 +331,7 @@ Two live checks were run by hand, with the scripts in `scripts/`:
 
 ## Samples
 
-Both samples are live runs on 2026-12-14 (JSearch data, Meta Muse models). Each folder holds `brief.json`, `brief.md`, `transcript.md`, `evidence.csv` and `run_meta.json`.
+Both samples are live runs on 2026-12-14 (JSearch data, Meta Muse models). Each folder holds `brief.json`, `brief.md`, `brief.pdf`, `transcript.md`, `evidence.csv` and `run_meta.json`.
 
 | | [`01_clear_data_analyst_bangalore`](samples/01_clear_data_analyst_bangalore) | [`02_ambiguous_engineer_texas`](samples/02_ambiguous_engineer_texas) |
 |---|---|---|
@@ -307,7 +355,7 @@ The Bangalore pay band is directional only. 76 of 87 relevant postings stated no
 |---|---|---|
 | JSearch requests | At most 27 | 9 tool calls × 3 pages of 10 postings. The samples used 6 and 5 calls. |
 | JSearch free plan | 200 requests a month | About 7 full uncached runs. Responses are cached on disk for 24 hours, so repeating a query the same day costs nothing. |
-| LLM calls | Bounded by caps | Intake and clarification (a few calls), planning (1), tool-calling turns (at most 4 per pass, at most 3 passes), labelling (one call per batch of up to 15 newly found postings; sample 1 ran 5 + 4 = 9 batches over two passes), brief (at most 2). |
+| LLM calls | Bounded by caps | The gate (1 fast-model call; a pure greeting needs none, an off-topic request adds 1 reply and stops), intake and clarification (a few calls), planning (1), tool-calling turns (at most 4 per pass, at most 3 passes), labelling (one call per batch of up to 15 newly found postings; sample 1 ran 5 + 4 = 9 batches over two passes), brief (at most 2). |
 | LLM spend | Depends on the provider | The samples ran on Meta's contributor tier. With other providers, cost follows their token prices. |
 
 ---
@@ -323,23 +371,25 @@ The Bangalore pay band is directional only. 76 of 87 relevant postings stated no
 - **No fuzzy dedupe.** Only exact normalised keys are used. Two copies of one job with differently worded titles are both counted.
 - **Outlook thresholds are judgement calls.** 35% stale, 15 direct employers, and the 8-employer plus 35%-agency branch are my own choices. They are published so they can be challenged, and they were checked on only a few live markets. Posting dates may reflect a re-post rather than the first posting.
 - **Label errors.** Relevance, agency and seniority labels come from a model. The spot check found 1–2 disagreements in 15 per label.
-- **In-memory checkpointer.** A paused run lives in `InMemorySaver`. If the process restarts, the paused run is lost. The CLI pauses inline, so this matters only for a future server.
+- **In-memory checkpointer.** A paused run lives in `InMemorySaver`. If the process restarts, the paused run is lost. The CLI pauses inline, so this matters mainly for the web server.
 - **Adzuna not live-tested.** The Adzuna adapter is covered by offline tests only; the account was still awaiting approval.
 - **Other LLM providers not live-tested.** Only Meta's Model API was run live. The Anthropic, OpenAI, Gemini and OpenRouter paths are wired and unit-tested, not checked against the real services.
 - **Gemini and parallel tool calls.** With the Gemini provider the agent does not send `parallel_tool_calls`. If the model put two identical calls in one turn, both could run. Meta, OpenAI and Anthropic receive the flag.
-- **Not built:** a web UI, a deployed app, a long-term LangGraph `Store` for preferences (intake and export have hooks for one, but the CLI runs without a store), the optional second pause for plan approval, and currency conversion.
+- **Display currency is approximate.** The web UI's currency conversion uses a public rate feed, refreshed at most daily. It is for display only and never appears in the brief or its files.
+- **Stop is not instant.** The web UI's Stop button takes effect after the current step; a model call already in flight finishes first.
+- **Web runs in progress are lost on restart.** Live web runs (including a run paused on a question) are held in memory. Finished runs reload from `outputs/`.
+- **Not built:** a deployed app, the optional plan-approval pause, and currency conversion inside the brief (pay in a foreign currency is excluded, not converted).
 
 ---
 
 ## What's next
 
-1. A persistent checkpointer (SQLite or Postgres) so paused runs survive restarts, and a small FastAPI page that handles the pause.
+1. A persistent checkpointer (SQLite or Postgres) so paused and in-progress web runs survive a server restart.
 2. A second live data source (Adzuna once approved) merged with JSearch, with cross-source dedupe.
 3. Full-description skill extraction, or a second pass over long descriptions, to remove the 1,500-character limit.
 4. A larger labelled evaluation set: more spot-checked postings across markets, plus golden briefs to catch regressions in labels and outlook.
 5. Back-testing the outlook thresholds against time-to-fill data, if any becomes available.
-6. A `Store` for user preferences such as currency and default country.
-7. Trends over time from repeated runs of the same query.
+6. Trends over time from repeated runs of the same query.
 
 ---
 

@@ -45,6 +45,10 @@ def merge_by_id(left: dict[str, Any] | None, right: dict[str, Any] | None) -> di
 
 
 class ScoutState(TypedDict, total=False):
+    # ---- Gate (gate_request) ----------------------------------------------
+    gate_kind: str | None           # GateKind: hiring / greeting / off_topic / unclear
+    assistant_reply: str            # short reply for a greeting / off-topic message (run stops)
+
     # ---- Intake ---------------------------------------------------------
     user_request: str | None
     role: str | None
@@ -68,6 +72,7 @@ class ScoutState(TypedDict, total=False):
     clarifying_questions: list[ClarifyingQuestion]
     questions_and_answers: Annotated[list[QAPair], operator.add]
     clarification_attempts: int
+    widen_declined: bool            # user said no to widening the area: go to aggregate
     clarify_action: Literal["answer", "skip", "cancel"] | None
     assumptions_made: Annotated[list[str], operator.add]
     confidence_cap: Confidence

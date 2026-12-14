@@ -1,0 +1,214 @@
+"""Offline integration tests over the compiled graph (PRD §7.2)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from harness import FakeSource, ScenarioLLM  # noqa: E402
+from langchain_core.messages import AIMessage, ToolMessage  # noqa: E402
+from langgraph.types import Command  # noqa: E402
+
+from scout import llm  # noqa: E402
+from scout.constants import TOOL_MESSAGE_MAX_CHARS  # noqa: E402
+from scout.graph import build_graph, run_config  # noqa: E402
+from scout.schemas import IntakeParse, PlanDraft, PostingLabel, ResolvedRequest  # noqa: E402
+from scout.tools import sources  # noqa: E402
+
+
+def _install(model: ScenarioLLM, src: FakeSource) -> None:
+    llm.set_model_factory(lambda role, node, fb: model)
+    sources.set_job_source(src)
+
+
+def _run(graph, inp, tid="t1"):
+    cfg = run_config(tid)
+    for _ in graph.stream(inp, cfg, stream_mode=["updates", "custom"]):
+        pass
+    return graph.get_state(cfg), cfg
+
+
+def _resume(graph, cfg, payload):
+    for _ in graph.stream(Command(resume=payload), cfg, stream_mode=["updates", "custom"]):
+        pass
+    return graph.get_state(cfg)
+
+
+def test_it01_clear_request_straight_through():
+    model, src = ScenarioLLM(), FakeSource()
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    assert not snap.interrupts
+    assert v["execution_status"] in ("completed", "completed_with_warnings")
+    brief = v["market_brief"]
+    assert brief.hiring_outlook.label in ("Favourable", "Competitive", "Hard to fill")
+    assert v["relevant_count"] >= 60
+    assert v["broaden_attempts"] == 0
+    assert Path(v["export_paths"]["json"]).exists() and Path(v["export_paths"]["md"]).exists()
+    json.loads(Path(v["export_paths"]["json"]).read_text(encoding="utf-8"))
+
+
+def test_it14_it16_real_tool_calls_and_no_leakage():
+    model, src = ScenarioLLM(), FakeSource()
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    ai_calls = [m for m in v["messages"] if isinstance(m, AIMessage) and m.tool_calls]
+    tool_msgs = [m for m in v["messages"] if isinstance(m, ToolMessage)]
+    assert ai_calls and len(tool_msgs) == sum(len(m.tool_calls) for m in ai_calls)  # every tool_use answered
+    assert len(src.queries) == v["api_calls_used"] == sum(1 for r in v["fetch_log"] if r.counted)
+    assert len(v["raw_postings"]) == sum(r.fetched_count for r in v["fetch_log"])  # IT-15
+    snippets = {p.snippet for p in v["raw_postings"]}
+    for m in v["messages"]:
+        assert len(str(m.content)) <= TOOL_MESSAGE_MAX_CHARS or not isinstance(m, ToolMessage)
+        assert not any(s in str(m.content) for s in snippets)
+
+
+def test_it02_ambiguous_pause_and_resume():
+    model = ScenarioLLM(
+        intake=IntakeParse(role="Engineer", location="Texas", country="us"),
+        resolved=ResolvedRequest(role="Software Engineer", location="Austin, TX", country="us"),
+        plan=PlanDraft(title_variants=["Software Engineer"]))
+    src = FakeSource(city="Austin", region="Texas", country_code="US")
+    _install(model, src)
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Engineer, Texas"})
+    assert snap.interrupts, "expected a clarification pause"
+    payload = snap.interrupts[0].value
+    assert 1 <= len(payload["questions"]) <= 3
+    ids = [q["id"] for q in payload["questions"]]
+    answers = {ids[0]: "software"}
+    if len(ids) > 1:
+        answers[ids[1]] = "Austin"
+    snap = _resume(g, cfg, {"nonce": payload["nonce"], "action": "answer", "answers": answers})
+    v = snap.values
+    assert not snap.interrupts
+    assert v["clarification_attempts"] == 1
+    assert v["questions_and_answers"]
+    assert v["role"] == "Software Engineer"
+    assert v["market_brief"].run_notes.questions_and_answers
+
+
+def test_it02c_pivot_triggers_second_pause_max_two():
+    pivot = ResolvedRequest(role="Manager", location="California", country="us")
+    model = ScenarioLLM(intake=IntakeParse(role="Engineer", location="Texas", country="us"), resolved=pivot,
+                        plan=PlanDraft(title_variants=["Manager"]))
+    _install(model, FakeSource(city="Los Angeles", region="California", country_code="US"))
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Engineer, Texas"})
+    p1 = snap.interrupts[0].value
+    snap = _resume(g, cfg, {"nonce": p1["nonce"], "action": "answer",
+                            "answers": {p1["questions"][0]["id"]: "Actually, Manager in California"}})
+    assert snap.interrupts, "pivot should re-ask"
+    p2 = snap.interrupts[0].value
+    assert p2["nonce"] != p1["nonce"]
+    snap = _resume(g, cfg, {"nonce": p2["nonce"], "action": "skip", "answers": {}})
+    assert not snap.interrupts
+    assert snap.values["clarification_attempts"] == 2
+
+
+def test_it05_niche_broadens_exactly_twice():
+    counts = {1: 4, 2: 5, 3: 6}   # per call, by pass -> 12, 15, 18 relevant
+    model = ScenarioLLM(intake=IntakeParse(role="COBOL Developer", location="Manchester", country="gb",
+                                           parent_region="North West England"),
+                        plan=PlanDraft(title_variants=["COBOL Developer"], alternate_titles=["Mainframe Developer"]))
+    src = FakeSource(per_call=lambda q, p: counts[p], city="Manchester", region="North West England",
+                     country_code="GB")
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "COBOL Developer, Manchester"})
+    v = snap.values
+    assert v["broaden_attempts"] == 2
+    assert len(v["search_plans_used"]) == 3
+    codes = {w.code for w in v["warnings"]}
+    assert "THIN_DATA_RETRIES_EXHAUSTED" in codes
+    brief = v["market_brief"]
+    assert all(i.confidence != "High" for i in brief.insights)
+    pass_msgs = [m for m in v["messages"] if "Plan: {" in str(m.content)]
+    assert len(pass_msgs) == 3                     # exactly one pass message per pass
+    assert brief.search_scope.widened
+
+
+def test_it05b_small_town_widens_to_parent_region_not_country():
+    model = ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Hubballi", country="in",
+                                           parent_region="Karnataka"))
+    src = FakeSource(per_call=lambda q, p: 0 if p < 3 else 8, city="Hubballi", region="Karnataka")
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Hubballi"})
+    v = snap.values
+    last = v["search_plans_used"][-1]
+    assert last.broaden_level == 2 and last.location == "Karnataka"
+    assert v["market_brief"].search_scope.widened
+    assert "⚠️" in Path(v["export_paths"]["md"]).read_text(encoding="utf-8")
+
+
+def test_it06_many_postings_batched_send():
+    model, src = ScenarioLLM(), FakeSource(per_call=lambda q, p: 30)
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    assert len(v["unique_postings"]) == 90
+    assert len(v["batch_results"]) == 90 and v["relevant_count"] == 90
+    assert model.calls.count("BatchLabels") == 6    # 90 / 15
+
+
+def test_it13_zero_relevant_gives_no_data_brief_without_llm_narrative():
+    model = ScenarioLLM(label_fn=lambda pid, text: PostingLabel(pid=pid, relevance="irrelevant"))
+    _install(model, FakeSource(per_call=lambda q, p: 10))
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    assert v["market_brief"].hiring_outlook.label == "Hard to fill"
+    assert "BriefNarrative" not in model.calls
+    assert v["market_brief"].recommendations.recommended_salary_band is None
+
+
+def test_it13d_auth_failure_ends_failed_without_brief():
+    _install(ScenarioLLM(), FakeSource(error_code="AUTH_FAILED"))
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    v = snap.values
+    assert v["execution_status"] == "failed"
+    assert not v.get("market_brief")
+
+
+def test_it13c_not_a_job_stops_cleanly():
+    model = ScenarioLLM(intake=IntakeParse(role=None, location=None, not_a_job=True))
+    _install(model, FakeSource())
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "what's the weather"})
+    if snap.interrupts:
+        p = snap.interrupts[0].value
+        snap = _resume(g, cfg, {"nonce": p["nonce"], "action": "skip", "answers": {}})
+    assert snap.values["execution_status"] in ("stopped_not_a_job", "cancelled")
+
+
+def test_it21_tool_spam_past_caps_every_tool_use_answered():
+    model = ScenarioLLM(calls_per_pass=99,
+                        intake=IntakeParse(role="COBOL Developer", location="Manchester", country="gb",
+                                           parent_region="North West England"),
+                        plan=PlanDraft(title_variants=["COBOL Developer", "Mainframe Developer",
+                                                       "COBOL Programmer"]))
+    src = FakeSource(per_call=lambda q, p: 3, city="Manchester", region="North West England", country_code="GB")
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "COBOL Developer, Manchester"})
+    v = snap.values
+    ai = [m for m in v["messages"] if isinstance(m, AIMessage) and m.tool_calls]
+    answered = {m.tool_call_id for m in v["messages"] if isinstance(m, ToolMessage)}
+    assert all(c["id"] in answered for m in ai for c in m.tool_calls)
+    assert len(src.queries) <= 9 and v["api_calls_used"] <= 9
+
+
+@pytest.mark.parametrize("action", ["cancel"])
+def test_it_cancel_at_pause(action):
+    model = ScenarioLLM(intake=IntakeParse(role="Engineer", location="Texas", country="us"))
+    _install(model, FakeSource())
+    g = build_graph()
+    snap, cfg = _run(g, {"user_request": "Engineer, Texas"})
+    p = snap.interrupts[0].value
+    snap = _resume(g, cfg, {"nonce": p["nonce"], "action": action, "answers": {}})
+    assert snap.values["execution_status"] == "cancelled"
+    assert not snap.values.get("market_brief")

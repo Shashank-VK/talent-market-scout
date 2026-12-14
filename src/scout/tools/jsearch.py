@@ -178,7 +178,10 @@ class JSearchSource:
                         query.title_only)
         postings, bad = [], 0
         for item in raw:
-            p = map_job(item, key, pass_no) if isinstance(item, dict) else None
+            try:
+                p = map_job(item, key, pass_no) if isinstance(item, dict) else None
+            except (ValueError, TypeError):  # pydantic ValidationError is a ValueError
+                p = None
             if p is None:
                 bad += 1
             else:

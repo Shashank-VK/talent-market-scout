@@ -109,7 +109,11 @@ def _gate(state: dict, records: list[FetchRecord], args: dict, key: str, idx: in
     if args["page"] > 1:
         prev = query_key(args["country"], args["title"], args["where"], args["page"] - 1,
                          args["max_days_old"], args["title_only"])
-        if not any(r.query_key == prev and r.ok and r.has_more_pages for r in records):
+        prev_req = _request_key(args["country"], args["title"], args["where"], args["page"] - 1,
+                                args["max_days_old"], args["title_only"])
+        if not any(r.ok and r.has_more_pages and (r.query_key == prev or _request_key(
+                r.country, r.title, r.where, r.page, r.max_days_old, r.title_only) == prev_req)
+                for r in records):
             return "NO_MORE_PAGES"
     if any(r.query_key == key and r.counted and r.ok for r in records):
         return "DUPLICATE_QUERY"

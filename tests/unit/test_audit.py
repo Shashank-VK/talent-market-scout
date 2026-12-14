@@ -110,3 +110,11 @@ def test_aud_06_currency_never_matches_count():
     assert audit_texts({"s": "pay starts at $97"}, a, YEAR) == ["s: $97 not found in analytics currency values"]
     assert audit_texts({"s": "60 postings"}, a, YEAR) == []        # TARGET_POSTINGS constant, count class
     assert audit_texts({"s": "60 days"}, a, YEAR) == []
+
+
+def test_aud_07_bare_number_never_matches_published_constant():
+    """Review fix: a bare "90" (the broadened window) is not a free pass without its unit."""
+    a = analytics()
+    assert 90.0 not in allowed_values(a, YEAR)["bare"]
+    assert audit_texts({"s": "90 require SQL"}, a, YEAR) != []
+    assert audit_texts({"s": "3 skills stand out"}, a, YEAR) == []   # 1-10 still pass bare

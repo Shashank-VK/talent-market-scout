@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import random
 import re
 import threading
@@ -29,6 +30,8 @@ from scout.constants import (
     THROTTLE_SECONDS,
 )
 from scout.settings import get_settings
+
+logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines print full URLs
 
 RATE_LIMIT_BACKOFF_S: tuple[float, ...] = (5.0, 10.0)   # 429 without Retry-After (§4.5)
 TRANSIENT_BACKOFF_S: tuple[float, ...] = (1.0, 2.0)     # 5xx / timeout / network (§4.5)
@@ -164,6 +167,8 @@ class HttpClient:
             except httpx.TimeoutException:
                 code = "TIMEOUT"
             except httpx.TransportError:
+                code = "NETWORK_ERROR"
+            except httpx.HTTPError:          # decoding, redirects: never surface a URL with keys
                 code = "NETWORK_ERROR"
             else:
                 code, body = self._classify(resp, validator, quota_check)

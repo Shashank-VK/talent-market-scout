@@ -448,7 +448,8 @@ def write_brief(state: dict[str, Any]) -> dict:
             issues = check_texts(cand, a, year)
             flat = [x for v in issues.values() for x in v]
             audit_log += [f"attempt {i + 1}: {x}" for x in flat]
-            best = (cand, issues)
+            if best is None or len(issues) <= len(best[1]):
+                best = (cand, issues)
             if not issues:
                 break
             messages = messages + [

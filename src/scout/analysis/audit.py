@@ -131,11 +131,12 @@ def allowed_values(analytics: MarketAnalytics, run_year: int | None = None) -> d
         add("count", sk.posting_count)
         for mt in sk.metrics:
             add(unit_class[mt.unit], mt.value)
-    for cls, vals in PUBLISHED_CONSTANTS.items():
-        add(cls, *vals)
+    out["bare"] = set().union(*out.values())          # analytics values only
     year = run_year or datetime.now(timezone.utc).year
+    out["bare"] |= {float(x) for x in (*range(1, 11), year)}
+    for cls, vals in PUBLISHED_CONSTANTS.items():      # constants pass only in their own class
+        add(cls, *vals)
     add("count", *range(1, 11), year)
-    out["bare"] = set().union(*out.values())
     return out
 
 

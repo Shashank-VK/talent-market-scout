@@ -333,7 +333,7 @@ def compute_salary(relevant: list[Posting], labels: dict[str, PostingLabel], cou
         marker: str | None = None
         if has_struct and not p.salary_is_predicted:
             lo, hi = p.salary_min, p.salary_max
-            currency = p.salary_currency or _text_currency(texts, country)
+            currency = p.salary_currency or _text_currency([p.pay_text, p.salary_snippet], country)
             marker = _text_period(texts, country)
         else:
             pp = parse_pay_text(p.pay_text, country) or parse_pay_text(p.salary_snippet, country)

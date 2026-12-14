@@ -386,7 +386,8 @@ def aggregate(state: dict[str, Any]) -> dict:
 
     failed_ids = {pid for be in (state.get("batch_errors") or []) for pid in be.posting_ids if pid not in labels}
     screened = len(labels)
-    skipped_share = (100.0 * len(failed_ids) / screened) if screened else (100.0 if failed_ids else 0.0)
+    attempted = screened + len(failed_ids)
+    skipped_share = (100.0 * len(failed_ids) / attempted) if attempted else 0.0
     caps = {"n_relevant": n, "confidence_cap": state.get("confidence_cap") or "High",
             "skipped_batch_share": skipped_share}
 

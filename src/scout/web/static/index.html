@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talent Market Scout</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5d6778; --line: #e3e7ee;
+    --accent: #2f5bea; --accent-soft: #e9eefe;
+    --good: #1f8a4c; --good-soft: #e5f5ec; --mid: #b26a00; --mid-soft: #fdf1df; --bad: #b42318; --bad-soft: #fde8e6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151c; --card: #191f29; --ink: #e8ecf3; --muted: #9aa5b6; --line: #2a3240;
+      --accent: #7b9bff; --accent-soft: #232d48; --good: #5fd08f; --good-soft: #1b3326; --mid: #f0b25a;
+      --mid-soft: #3a2c16; --bad: #ff8a80; --bad-soft: #3b1f1d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 0; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  form.ask { display: flex; gap: 10px; }
+  input[type=text] { flex: 1; font: inherit; padding: 11px 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 9px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .chips { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; }
+  .chip { border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 999px; padding: 4px 12px; font-weight: 500; font-size: 13px; }
+  .log { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+  .log li { padding: 5px 0 5px 26px; position: relative; border-bottom: 1px dashed var(--line); }
+  .log li:last-child { border-bottom: 0; }
+  .log li::before { content: "✓"; position: absolute; left: 4px; color: var(--good); font-weight: 700; }
+  .log li.wait::before { content: ""; width: 12px; height: 12px; top: 10px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .q { margin-bottom: 18px; }
+  .q label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .q .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+  .q .opts button { background: var(--bg); color: var(--ink); border: 1px solid var(--line); font-weight: 500; padding: 5px 12px; font-size: 13px; }
+  .q .opts button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  .q input { width: 100%; }
+  .hint { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .outlook { display: flex; gap: 18px; align-items: center; }
+  .badge-big { font-size: 20px; font-weight: 700; padding: 10px 18px; border-radius: 10px; white-space: nowrap; }
+  .Favourable { background: var(--good-soft); color: var(--good); }
+  .Competitive { background: var(--mid-soft); color: var(--mid); }
+  .Hard { background: var(--bad-soft); color: var(--bad); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .stat .v { font-size: 19px; font-weight: 700; }
+  .stat .n { color: var(--muted); font-size: 13px; }
+  .ins { border-top: 1px solid var(--line); padding: 14px 0; }
+  .ins:first-of-type { border-top: 0; padding-top: 0; }
+  .ins-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 4px; }
+  .conf { font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+  .conf.High { background: var(--good-soft); color: var(--good); }
+  .conf.Medium { background: var(--mid-soft); color: var(--mid); }
+  .conf.Low { background: var(--bad-soft); color: var(--bad); }
+  .metrics { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .caveat { font-size: 13px; color: var(--muted); border-left: 3px solid var(--line); padding-left: 10px; margin-top: 6px; }
+  .band { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 8px 0; }
+  .band div { text-align: center; border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  .band b { display: block; font-size: 17px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 3px 9px; font-size: 13px; font-weight: 600; }
+  dl { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .warn { background: var(--mid-soft); color: var(--mid); border-radius: 8px; padding: 8px 12px; font-size: 14px; margin-bottom: 8px; }
+  .err { background: var(--bad-soft); color: var(--bad); border-radius: 8px; padding: 10px 14px; }
+  .files a { color: var(--accent); font-weight: 600; margin-right: 16px; text-decoration: none; }
+  details summary { cursor: pointer; font-weight: 600; }
+  .hidden { display: none; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; margin-top: 24px; }
+  @media (max-width: 640px) { form.ask { flex-direction: column; } .outlook { flex-direction: column; align-items: flex-start; } dl { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Talent Market Scout</h1>
+  <p class="sub">Describe a role and location. The agent may ask a question or two, fetches live job postings, and builds a market brief where every number is computed, not guessed.</p>
+
+  <section class="card">
+    <form class="ask" id="ask">
+      <input type="text" id="req" maxlength="500" placeholder="e.g. Data Analyst, Bangalore" autocomplete="off" required>
+      <button id="go" type="submit">Research</button>
+    </form>
+    <div class="chips">Try:
+      <button class="chip" type="button">Data Analyst, Bangalore</button>
+      <button class="chip" type="button">Engineer, Texas</button>
+      <button class="chip" type="button">Product Designer, London</button>
+    </div>
+  </section>
+
+  <section class="card hidden" id="progress">
+    <h2>Progress</h2>
+    <ul class="log" id="log"></ul>
+  </section>
+
+  <section class="card hidden" id="questions"></section>
+  <section id="result"></section>
+  <footer>Job data: JSearch (Google for Jobs) via RapidAPI · advertised demand only, not candidate supply</footer>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let runId = null, next = 0, timer = null, waitLi = null;
+
+document.querySelectorAll(".chip").forEach(b => b.onclick = () => { $("req").value = b.textContent; $("req").focus(); });
+
+$("ask").onsubmit = async (e) => {
+  e.preventDefault();
+  const request = $("req").value.trim();
+  if (!request) return;
+  reset();
+  $("go").disabled = true;
+  $("progress").classList.remove("hidden");
+  setWaiting("Starting…");
+  try {
+    const r = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({request})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "Could not start the run.");
+    runId = data.id;
+    poll();
+  } catch (err) { fail(err.message); }
+};
+
+function reset() {
+  clearTimeout(timer); runId = null; next = 0; waitLi = null;
+  $("log").innerHTML = ""; $("questions").innerHTML = ""; $("questions").classList.add("hidden"); $("result").innerHTML = "";
+}
+
+function setWaiting(text) {
+  if (!waitLi) { waitLi = document.createElement("li"); waitLi.className = "wait"; $("log").appendChild(waitLi); }
+  waitLi.textContent = text; $("log").appendChild(waitLi);
+}
+function clearWaiting() { if (waitLi) { waitLi.remove(); waitLi = null; } }
+
+async function poll() {
+  if (!runId) return;
+  let s;
+  try {
+    const r = await fetch(`/api/runs/${runId}?since=${next}`);
+    s = await r.json();
+    if (!r.ok) throw new Error(s.detail || "Lost the run.");
+  } catch (err) { return fail(err.message); }
+  for (const line of s.lines) {
+    const li = document.createElement("li"); li.textContent = line.replace(/^[✓·]\s*/, "");
+    $("log").insertBefore(li, waitLi);
+  }
+  next = s.next;
+  if (s.state === "running") { setWaiting(guess(s.lines)); timer = setTimeout(poll, 1000); }
+  else if (s.state === "paused") { clearWaiting(); showQuestions(s.interrupt, s.max_pauses, s.max_answer_chars); }
+  else { clearWaiting(); $("go").disabled = false; showResult(s.result); }
+}
+
+let lastHint = "Working…";
+function guess(lines) {
+  const l = lines[lines.length - 1] || "";
+  if (/plan|Broadening/.test(l)) lastHint = "Searching for job postings… (each search takes 5–25 s)";
+  else if (/Deduplicated/.test(l)) lastHint = "Screening postings in batches…";
+  else if (/Screened/.test(l)) lastHint = "Checking whether there's enough data…";
+  else if (/Analytics/.test(l)) lastHint = "Writing the brief…";
+  else if (/Request read/.test(l)) lastHint = "Checking whether the request is clear…";
+  return lastHint;
+}
+
+function showQuestions(intr, maxPauses, maxChars) {
+  const box = $("questions");
+  box.classList.remove("hidden");
+  box.innerHTML = `<h2>A few questions before searching <span class="hint">(pause ${intr.attempt} of ${maxPauses})</span></h2>` +
+    intr.questions.map(q => `
+      <div class="q" data-id="${esc(q.id)}">
+        <label for="a_${esc(q.id)}">${esc(q.text)}</label>
+        ${q.options.length ? `<div class="opts">${q.options.map(o => `<button type="button">${esc(o)}</button>`).join("")}</div>` : ""}
+        <input type="text" id="a_${esc(q.id)}" maxlength="${maxChars}" placeholder="Type an answer, pick an option, or leave blank">
+        <div class="hint">If blank: ${esc(q.default_assumption)}</div>
+      </div>`).join("") +
+    `<div class="row"><button id="send">Continue</button><button class="ghost" id="skip">Skip (use defaults)</button><button class="ghost" id="cancel">Cancel run</button></div>`;
+  box.querySelectorAll(".q").forEach(div => {
+    const input = div.querySelector("input");
+    div.querySelectorAll(".opts button").forEach(b => b.onclick = () => {
+      div.querySelectorAll(".opts button").forEach(x => x.classList.remove("on"));
+      b.classList.add("on"); input.value = b.textContent;
+    });
+    input.oninput = () => div.querySelectorAll(".opts button").forEach(x => x.classList.toggle("on", x.textContent === input.value));
+  });
+  box.querySelector("input")?.focus();
+  const send = async (action) => {
+    const answers = {};
+    box.querySelectorAll(".q").forEach(div => { const v = div.querySelector("input").value.trim(); if (v) answers[div.dataset.id] = v; });
+    box.querySelectorAll("button").forEach(b => b.disabled = true);
+    const summary = action === "answer" ? intr.questions.map(q => `${q.text} → ${answers[q.id] || "(default)"}`) : [action === "skip" ? "Questions skipped: using defaults" : "Cancelled"];
+    try {
+      const r = await fetch(`/api/runs/${runId}/resume`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({nonce: intr.nonce, action, answers})});
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || "Could not resume.");
+      box.classList.add("hidden"); box.innerHTML = "";
+      summary.forEach(t => { const li = document.createElement("li"); li.textContent = t; $("log").appendChild(li); });
+      setWaiting("Continuing with your answers…"); poll();
+    } catch (err) { box.querySelectorAll("button").forEach(b => b.disabled = false); alert(err.message); }
+  };
+  $("send").onclick = () => send("answer");
+  $("skip").onclick = () => send("skip");
+  $("cancel").onclick = () => send("cancel");
+  box.onkeydown = (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); send("answer"); } };
+}
+
+function fail(msg) { clearWaiting(); $("go").disabled = false; $("result").innerHTML = `<div class="card"><div class="err">${esc(msg)}</div></div>`; }
+
+function showResult(res) {
+  if (!res) return fail("The run ended without a result.");
+  if (!res.brief) {
+    return $("result").innerHTML = `<div class="card"><div class="err">${esc(res.message)}</div>` +
+      (res.issues?.length ? `<ul>${res.issues.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "") + `</div>`;
+  }
+  const b = res.brief, rec = b.recommendations, n = b.notes;
+  const labelCls = b.outlook.label.split(" ")[0];
+  const files = Object.entries(res.files || {}).map(([k, u]) => `<a href="${esc(u)}" download>${esc({json: "brief.json", md: "brief.md", transcript: "transcript.md", evidence: "evidence.csv"}[k] || k)}</a>`).join("");
+  const warnings = n.warnings.map(w => `<div class="warn">⚠️ ${esc(w.message)}</div>`).join("");
+  $("result").innerHTML = `
+    <div class="card">
+      <h2>${esc(b.title)}</h2>
+      <p class="hint" style="margin-top:-8px">Searched ${esc(b.scope.searched_location || "country-wide")}${b.scope.widened ? ` (widened from ${esc(b.scope.requested_location)})` : ""} · last ${esc(b.scope.date_window_days)} days</p>
+      ${warnings}
+      <div class="outlook">
+        <div class="badge-big ${esc(labelCls)}">${esc(b.outlook.label)}</div>
+        <div><div class="hint">Hiring outlook</div>${esc(b.outlook.reason)}</div>
+      </div>
+    </div>
+    <div class="card"><h2>Summary</h2><p style="margin:0">${esc(b.summary)}</p></div>
+    <div class="card"><h2>Key numbers</h2><div class="grid">
+      ${b.key_numbers.map(k => `<div class="stat"><div class="v">${esc(k.text)}</div><div class="n">${esc(k.name)}</div></div>`).join("")}
+    </div></div>
+    <div class="card"><h2>Insights</h2>
+      ${b.insights.map(i => `<div class="ins">
+        <div class="ins-head"><h3>${esc(cap(i.dimension))}</h3><span class="conf ${esc(i.confidence)}" title="${esc(i.confidence_reason)}">${esc(i.confidence)} · ${esc(i.posting_count)} postings</span></div>
+        <div>${esc(i.statement)}</div>
+        ${i.metrics.length ? `<div class="metrics">${i.metrics.map(m => `${esc(m.name)}: <b>${esc(m.text)}</b>`).join(" · ")}</div>` : ""}
+        ${i.caveat ? `<div class="caveat">${esc(i.caveat)}</div>` : ""}
+      </div>`).join("")}
+    </div>
+    <div class="card"><h2>Recommendations</h2>
+      <dl>
+        <dt>Suggested job title</dt><dd><b>${esc(rec.title)}</b> <span class="hint">(used in ${esc(rec.title_count)} postings)</span></dd>
+        <dt>Salary band</dt><dd>${rec.band ? `<div class="band"><div><span class="hint">P25</span><b>${esc(rec.band.p25)}</b></div><div><span class="hint">Median</span><b>${esc(rec.band.median)}</b></div><div><span class="hint">P75</span><b>${esc(rec.band.p75)}</b></div></div><span class="hint">${esc(rec.band.currency)} a year · from ${esc(rec.band.n)} disclosed salaries</span>` : esc(rec.band_note || "Not enough salary data")}</dd>
+        <dt>Top skills for the JD</dt><dd><div class="tags">${rec.skills.map(s => `<span class="tag">${esc(s)}</span>`).join("")}</div></dd>
+        ${rec.alternative_titles.length ? `<dt>Alternative titles</dt><dd>${rec.alternative_titles.map(a => `${esc(a.title)} (${esc(a.posting_count)})`).join(" · ")}</dd>` : ""}
+        <dt>Why</dt><dd>${esc(rec.rationale)}</dd>
+      </dl>
+    </div>
+    <div class="card"><details><summary>Run notes</summary><div style="margin-top:12px"><dl>
+      ${n.qa.length ? `<dt>Questions</dt><dd>${n.qa.map(q => `${esc(q.question)} → <b>${esc(q.answer || "(default)")}</b>`).join("<br>")}</dd>` : ""}
+      <dt>Postings</dt><dd>${esc(n.funnel.retrieved)} retrieved → ${esc(n.funnel.unique)} unique → ${esc(n.funnel.screened)} screened → <b>${esc(n.funnel.relevant)} relevant</b></dd>
+      <dt>Searches</dt><dd>${esc(n.api_calls)} calls · ${esc(n.broaden_attempts)} broadened</dd>
+      <dt>Models</dt><dd>${n.models.map(esc).join(", ")}</dd>
+      ${n.assumptions.length ? `<dt>Assumptions</dt><dd>${n.assumptions.map(esc).join("<br>")}</dd>` : ""}
+    </dl></div></details></div>
+    ${files ? `<div class="card files"><h2>Download</h2>${files}</div>` : ""}`;
+  $("result").scrollIntoView({behavior: "smooth", block: "start"});
+}
+const cap = (s) => String(s || "").replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+</script>
+</body>
+</html>

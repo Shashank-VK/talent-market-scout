@@ -46,6 +46,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--user", default="local", help="user id (for stored preferences)")
     run.add_argument("--answers", default=None,
                      help='answers as JSON, e.g. \'{"q1":"software","q2":"Austin"}\' (non-interactive)')
+    web = sub.add_parser("web", help="start the local web UI")
+    web.add_argument("--port", type=int, default=8000)
     return p
 
 
@@ -170,6 +172,12 @@ def run(request: str, user: str = "local", answers: dict[str, Any] | None = None
 def main(argv: list[str] | None = None) -> int:
     _utf8()
     args = _parser().parse_args(argv)
+    if args.command == "web":
+        from scout.web.app import serve
+
+        print(f"Talent Market Scout web UI: http://127.0.0.1:{args.port}  (Ctrl-C to stop)")
+        serve(port=args.port)
+        return 0
     answers: dict[str, Any] | None = None
     if args.answers:
         try:

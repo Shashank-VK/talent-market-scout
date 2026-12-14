@@ -212,3 +212,20 @@ def test_it_cancel_at_pause(action):
     snap = _resume(g, cfg, {"nonce": p["nonce"], "action": action, "answers": {}})
     assert snap.values["execution_status"] == "cancelled"
     assert not snap.values.get("market_brief")
+
+
+def test_live_fix_broadened_pass_never_resends_same_source_request():
+    """Live run 1: JSearch maps 60 and 90 days to the same request, so pass 2 re-fetched pass 1."""
+    from scout.tools.jsearch import JSearchSource
+
+    class KeyedSource(FakeSource):
+        def request_key(self, q):
+            return JSearchSource.request_key(self, q)  # type: ignore[arg-type]
+
+    model = ScenarioLLM(plan=PlanDraft(title_variants=["Data Analyst"], alternate_titles=["MIS Analyst"]))
+    src = KeyedSource(per_call=lambda q, p: 12)
+    _install(model, src)
+    snap, _ = _run(build_graph(), {"user_request": "Data Analyst, Bangalore"})
+    sent = [(q.title.lower(), q.where, q.page, "all" if q.max_days_old > 30 else "month") for q in src.queries]
+    assert len(sent) == len(set(sent)), sent
+    assert any("DUPLICATE_QUERY" in str(m.content) for m in snap.values["messages"] if isinstance(m, ToolMessage))

@@ -444,11 +444,28 @@ class MarketAnalytics(BaseModel):
 # =============================================================================
 # Narrative (LLM) and the final brief (§4.8)
 # =============================================================================
+class InsightStatement(BaseModel):
+    id: str                         # an insight skeleton id, e.g. demand.volume
+    statement: str
+
+
 class BriefNarrative(BaseModel):
+    """LLM narrative. `statements` is a list (strict json_schema rejects free-form dicts; live probe),
+    but a dict {insight_id: sentence} is accepted on input for convenience."""
     summary: str
-    statements: dict[str, str] = Field(default_factory=dict)  # insight_id -> sentence
+    statements: list[InsightStatement] = Field(default_factory=list)
     outlook_reason: str
     recommendation_rationale: str
+
+    @field_validator("statements", mode="before")
+    @classmethod
+    def _from_dict(cls, v: object) -> object:
+        if isinstance(v, dict):
+            return [{"id": k, "statement": s} for k, s in v.items()]
+        return v
+
+    def statement_map(self) -> dict[str, str]:
+        return {s.id: s.statement for s in self.statements}
 
 
 _ABBREV = re.compile(r"\b(?:e\.g|i\.e|etc|vs|approx|U\.S|U\.K|No|Dr|Mr|Ms|Inc|Ltd|Jr|Sr)\.", re.I)

@@ -87,6 +87,17 @@ def _check_title(title: str, plan: Any) -> tuple[str | None, list[str]]:
     return None, (["TITLE_NOT_IN_PLAN"] if variants and t.lower() not in variants else [])
 
 
+def _request_key(country: str, title: str, where: str | None, page: int, max_days_old: int,
+                 title_only: bool) -> str:
+    """The request the active source would actually send; two calls with the same key return the same data."""
+    src = get_job_source()
+    fn = getattr(src, "request_key", None)
+    if callable(fn):
+        return fn(SourceQuery(title=title, country=country, where=where, page=page,
+                              max_days_old=max_days_old, title_only=title_only))
+    return query_key(country, title, where, page, max_days_old, title_only)
+
+
 def _gate(state: dict, records: list[FetchRecord], args: dict, key: str, idx: int) -> str | None:
     """Return a refusal code, or None when the call may run (§4.5 order)."""
     if args["country"] != state.get("country"):
@@ -102,6 +113,11 @@ def _gate(state: dict, records: list[FetchRecord], args: dict, key: str, idx: in
             return "NO_MORE_PAGES"
     if any(r.query_key == key and r.counted and r.ok for r in records):
         return "DUPLICATE_QUERY"
+    rkey = _request_key(args["country"], args["title"], args["where"], args["page"],
+                        args["max_days_old"], args["title_only"])
+    if any(r.counted and r.ok and _request_key(r.country, r.title, r.where, r.page, r.max_days_old,
+                                                r.title_only) == rkey for r in records):
+        return "DUPLICATE_QUERY"   # same request at the source (live run: JSearch maps 60 and 90 days alike)
     used = int(state.get("api_calls_used") or 0) + idx
     if used >= int(state.get("api_call_budget") or API_CALL_BUDGET):
         return "BUDGET_EXHAUSTED"

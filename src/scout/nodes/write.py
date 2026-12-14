@@ -192,7 +192,7 @@ def enforce_prefix(reason: str, n: int) -> str:
 
 def from_narrative(narr: BriefNarrative, n: int) -> Texts:
     return Texts(summary=(narr.summary or "").strip(),
-                 statements={k: (v or "").strip() for k, v in (narr.statements or {}).items()},
+                 statements={k: (v or "").strip() for k, v in narr.statement_map().items()},
                  outlook_reason=enforce_prefix(narr.outlook_reason, n),
                  rationale=(narr.recommendation_rationale or "").strip())
 

@@ -108,7 +108,9 @@ def _pass_message(state: dict[str, Any], plan: SearchPlan) -> HumanMessage:
         f"- At most {CALLS_PER_PASS} search_jobs calls this pass, one call per turn.\n"
         f"- Use country=\"{plan.country}\", where: {where}, max_days_old={plan.date_range}, "
         f"title_only={str(plan.title_only).lower()}.\n"
-        f"- Start with variant 1 (\"{plan.title_variants[0]}\") page 1.\n"
+        + (f"- Start with variant 1 (\"{plan.title_variants[0]}\") page 1.\n" if attempt == 1 else
+           "- Start with the title variants and area you have NOT searched yet; an earlier query sent again "
+           "returns DUPLICATE_QUERY and wastes a turn.\n") +
         f"- Ask for page 2 only if the last result said has_more_pages and unique_total_so_far is below "
         f"about {int(plan.target_postings * 1.5)}; otherwise move to the next variant.\n"
         f"- Never repeat a call you already made. Stop (reply without a tool call) when "

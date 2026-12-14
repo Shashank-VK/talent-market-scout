@@ -154,6 +154,12 @@ class JSearchSource:
             "date_posted": "month" if q.max_days_old <= 30 else "all",
         }
 
+    def request_key(self, query: SourceQuery) -> str:
+        """What JSearch actually receives: title_only is ignored and windows > 30 days all map to "all"."""
+        where = (query.where or "").strip().lower()
+        posted = "month" if query.max_days_old <= 30 else "all"
+        return f"jsearch|{query.country}|{query.title.strip().lower()}|{where}|{query.page}|{posted}"
+
     def search(self, query: SourceQuery, pass_no: int) -> SourceResult:
         s = get_settings()
         if s.rapidapi_key is None or not s.rapidapi_key.get_secret_value():

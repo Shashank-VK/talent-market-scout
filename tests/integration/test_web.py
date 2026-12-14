@@ -78,3 +78,15 @@ def test_web_rejects_empty_and_unknown():
     c = _client(ScenarioLLM(), FakeSource())
     assert c.post("/api/runs", json={"request": ""}).status_code == 422
     assert c.get("/api/runs/nope").status_code == 404
+
+
+def test_web_history_lists_saved_and_live_runs():
+    c = _client(ScenarioLLM(), FakeSource())
+    rid = c.post("/api/runs", json={"request": "Data Analyst, Bangalore"}).json()["id"]
+    _wait(c, rid)
+    hist = c.get("/api/history").json()
+    assert any(h["id"] == rid and h["title"] == "Data Analyst, Bangalore" for h in hist)
+    fresh = TestClient(create_app())          # "restart": the finished run is read back from outputs/
+    s = fresh.get(f"/api/runs/{rid}").json()
+    assert s["state"] == "done" and s["result"]["brief"]["outlook"]["label"]
+    assert any(h["id"] == rid for h in fresh.get("/api/history").json())

@@ -10,7 +10,9 @@ Runs live in memory (like the InMemorySaver checkpointer): a server restart forg
 
 from __future__ import annotations
 
+import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Literal
@@ -52,6 +54,8 @@ class Run:
         self.interrupt: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self.lock = threading.Lock()
+        self.created = time.time()
+        self.qa: list[dict[str, str]] = []        # answers given at each pause, for the chat transcript
 
 
 def _money(v: float | None, cur: str | None) -> str | None:
@@ -97,6 +101,40 @@ def brief_view(brief: MarketBrief) -> dict[str, Any]:
         },
         "data_source": brief.data_source.model_dump(),
     }
+
+
+def _saved_runs() -> dict[str, dict[str, Any]]:
+    """Finished runs on disk (outputs/<thread_id>/brief.json): the sidebar history survives restarts."""
+    from scout.settings import get_settings
+
+    out: dict[str, dict[str, Any]] = {}
+    root = Path(get_settings().scout_output_dir)
+    if not root.is_dir():
+        return out
+    for d in root.iterdir():
+        bj = d / "brief.json"
+        if not bj.is_file():
+            continue
+        request = None
+        tr = d / "transcript.md"
+        if tr.is_file():
+            m = re.search(r"^Request: (.+)$", tr.read_text(encoding="utf-8"), re.M)
+            request = m.group(1).strip() if m else None
+        out[d.name] = {"dir": d, "brief_path": bj, "request": request, "mtime": bj.stat().st_mtime}
+    return out
+
+
+def _load_saved(rid: str, info: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        brief = MarketBrief.model_validate_json(info["brief_path"].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    files = {k: f"/api/runs/{rid}/files/{k}" for k, n in FILE_NAMES.items() if (info["dir"] / n).is_file()}
+    req = info["request"] or f"{brief.request.role}, {brief.request.location or brief.request.country}"
+    qa = [{"q": q.question, "a": q.answer or "(default)"} for q in brief.run_notes.questions_and_answers]
+    return {"id": rid, "request": req, "state": "done", "lines": [], "next": 0, "interrupt": None,
+            "qa": qa, "max_pauses": MAX_CLARIFY, "max_answer_chars": MAX_ANSWER_CHARS,
+            "result": {"status": "completed", "brief": brief_view(brief), "files": files}}
 
 
 def create_app(graph: Any = None) -> FastAPI:
@@ -162,13 +200,26 @@ def create_app(graph: Any = None) -> FastAPI:
         start(run, {"user_request": text, "user_id": "web", "thread_id": tid})
         return {"id": tid}
 
+    @app.get("/api/history")
+    def history() -> list[dict[str, Any]]:
+        items: dict[str, dict[str, Any]] = {}
+        for rid, info in _saved_runs().items():
+            items[rid] = {"id": rid, "title": info["request"] or rid[:8], "time": info["mtime"], "state": "done"}
+        for rid, run in runs.items():
+            items[rid] = {"id": rid, "title": run.request, "time": run.created, "state": run.state}
+        return sorted(items.values(), key=lambda x: x["time"], reverse=True)
+
     @app.get("/api/runs/{rid}")
     def status(rid: str, since: int = 0) -> dict[str, Any]:
         run = runs.get(rid)
         if run is None:
-            raise HTTPException(404, "Unknown run (the server may have restarted).")
+            info = _saved_runs().get(rid)
+            saved = _load_saved(rid, info) if info else None
+            if saved is None:
+                raise HTTPException(404, "Unknown run.")
+            return saved
         with run.lock:
-            return {"id": run.id, "request": run.request, "state": run.state, "lines": run.lines[since:],
+            return {"id": run.id, "request": run.request, "state": run.state, "lines": run.lines[since:], "qa": run.qa,
                     "next": len(run.lines), "interrupt": run.interrupt if run.state == "paused" else None,
                     "max_pauses": MAX_CLARIFY, "max_answer_chars": MAX_ANSWER_CHARS, "result": run.result}
 
@@ -188,6 +239,11 @@ def create_app(graph: Any = None) -> FastAPI:
                                           answers=answers if action == "answer" else {})
             except ValidationError as e:
                 raise HTTPException(400, f"Invalid answers: {e.errors()[0].get('msg')}") from None
+            qs = {q["id"]: q["text"] for q in run.interrupt["questions"]}
+            if action == "answer":
+                run.qa += [{"q": t, "a": answers.get(i, "(default)")} for i, t in qs.items()]
+            else:
+                run.qa.append({"q": "Clarifying questions", "a": "skipped (defaults)" if action == "skip" else "cancelled"})
             run.state, run.interrupt = "running", None
         from langgraph.types import Command
 
@@ -197,6 +253,9 @@ def create_app(graph: Any = None) -> FastAPI:
     @app.get("/api/runs/{rid}/files/{kind}")
     def file(rid: str, kind: str) -> FileResponse:
         path = (getattr(app.state, "paths", {}).get(rid) or {}).get(kind)
+        if not path and kind in FILE_NAMES:
+            info = _saved_runs().get(rid)
+            path = str(info["dir"] / FILE_NAMES[kind]) if info else None
         if not path or kind not in FILE_NAMES or not Path(path).is_file():
             raise HTTPException(404, "File not found.")
         return FileResponse(path, filename=FILE_NAMES[kind])

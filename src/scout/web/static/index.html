@@ -33,6 +33,9 @@
   aside.closed { margin-left: -272px; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 10px; font-family: var(--serif); font-size: 19px; font-weight: 600; }
   .brand svg { color: var(--accent); }
+  .closebtn { margin-left: auto; }
+  .closebtn svg { color: var(--muted); }
+  .backdrop { display: none; }
   .newbtn { margin: 6px 12px 10px; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 0; background: transparent; font-weight: 600; text-align: left; }
   .newbtn .plus { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-size: 17px; line-height: 1; }
   .newbtn:hover { background: var(--hover); }
@@ -162,6 +165,8 @@
   .hidden { display: none !important; }
   @media (max-width: 800px) {
     aside { position: fixed; z-index: 10; height: 100%; box-shadow: var(--shadow); }
+    .backdrop { display: block; position: fixed; inset: 0; z-index: 9; background: rgba(0,0,0,.35); }
+    aside.closed + .backdrop { display: none; }
     .sugg { grid-template-columns: 1fr; }
     .card .row { grid-template-columns: 1fr; gap: 2px; }
     .hello { font-size: 30px; }
@@ -170,13 +175,15 @@
 </head>
 <body>
 <aside id="side">
-  <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>Scout</div>
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>Scout
+    <button class="iconbtn closebtn" id="closeside" title="Close sidebar" aria-label="Close sidebar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M16 10l-2 2 2 2"/></svg></button></div>
   <button class="newbtn" id="newbtn"><span class="plus">+</span>New research</button>
   <div class="label">Recents</div>
   <nav class="hist" id="hist"></nav>
   <div class="sidefoot">Job data: JSearch (Google for Jobs) via RapidAPI. Advertised demand only, not candidate supply.</div>
 </aside>
 
+<div class="backdrop" id="backdrop"></div>
 <div class="main">
   <header>
     <button class="iconbtn" id="toggle" title="Toggle sidebar"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
@@ -212,7 +219,11 @@ async function loadHistory() {
   } catch {}
 }
 $("toggle").onclick = () => $("side").classList.toggle("closed");
-$("newbtn").onclick = () => { location.hash = ""; route(); $("input").focus(); };
+const closeSide = () => $("side").classList.add("closed");
+$("closeside").onclick = closeSide;
+$("backdrop").onclick = closeSide;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && innerWidth < 800) closeSide(); });
+$("newbtn").onclick = () => { location.hash = ""; route(); if (innerWidth < 800) closeSide(); $("input").focus(); };
 if (innerWidth < 800) $("side").classList.add("closed");
 let wasNarrow = innerWidth < 800;
 window.onresize = () => { const n = innerWidth < 800; if (n !== wasNarrow) $("side").classList.toggle("closed", n); wasNarrow = n; };

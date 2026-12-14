@@ -10,7 +10,7 @@ Job data: JSearch (Google for Jobs) via RapidAPI.
 
 - [Quick start](#quick-start)
 - [Web UI](#web-ui)
-- [Hosted demo (Render)](#hosted-demo-render)
+- [Hosted demo](#hosted-demo)
 - [How a run works](#how-a-run-works)
 - [The graph](#the-graph)
 - [State](#state)
@@ -86,23 +86,25 @@ Then open http://127.0.0.1:8000. It is FastAPI plus one plain HTML/JS page, with
 
 ---
 
-## Hosted demo (Render)
+## Hosted demo
 
-The same web UI can run publicly. [`render.yaml`](render.yaml) is a Render Blueprint: free web service, native Python runtime, `uv sync --frozen`, started with `scout web --host 0.0.0.0 --port $PORT --proxied`. Render serves it over HTTPS.
+**Live:** https://talent-market-scout-production.up.railway.app (Railway, HTTPS). No access code is needed for review. The two sample briefs open at no cost; a new search uses live job-search quota, so the run limits below apply.
 
-**Secrets.** `MODEL_API_KEY`, `RAPIDAPI_KEY` and `SCOUT_ACCESS_CODE` are declared with `sync: false`, so Render asks for them when the Blueprint is created and keeps them encrypted. None of them are in the repo. Settings read environment variables first and `.env` only as a local fallback, so no code changes between local and hosted.
+It is the same web UI with `SCOUT_PUBLIC=1`, started with `scout web --host 0.0.0.0 --port $PORT --proxied`. [`render.yaml`](render.yaml) is a Render Blueprint for the same setup, as an alternative way to deploy.
 
-**Protections** ([`src/scout/web/guard.py`](src/scout/web/guard.py)), all off locally and switched on by `SCOUT_PUBLIC=1` / `SCOUT_ACCESS_CODE`:
+**Secrets.** `MODEL_API_KEY` and `RAPIDAPI_KEY` are set in the host's environment variables (Railway's Variables tab; in `render.yaml` they are declared `sync: false`). None of them are in the repo. Settings read environment variables first and `.env` only as a local fallback, so no code changes between local and hosted.
+
+**Protections** ([`src/scout/web/guard.py`](src/scout/web/guard.py)), all off locally and switched on by `SCOUT_PUBLIC=1`:
 
 | Risk on a public link | Protection |
 |---|---|
-| Anyone spends the job-search quota and the model credits | An access code is needed before any API call. The code is compared in constant time, guesses are limited (8 per 10 minutes per IP), and the cookie it gives is signed and tied to that browser. |
-| Someone with the code runs many searches | At most 3 new runs per visitor IP per hour, 20 per day in total, and 2 running at once. Cached queries cost nothing. |
+| Anyone spends the job-search quota and the model credits | Run limits, set by environment variables. On the live demo: 10 new runs per day in total, 1 per visitor IP per hour, 1 running at a time. A friendly message points to the samples when the limit is reached. Repeat queries within 24 hours come from the cache and cost nothing. |
+| Optional access code | Setting `SCOUT_ACCESS_CODE` requires a code before any API call (constant-time compare, 8 guesses per 10 minutes per IP, a signed cookie tied to that browser). It is off on the live demo so reviewers can try it directly. |
 | Visitors see each other's research | Each browser gets a signed visitor id and sees only its own runs, plus the two sample briefs. Other visitors' runs and files return 404. |
 | Clickjacking, sniffing, leaking URLs | Content-Security-Policy (same origin only, no framing), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, HSTS over HTTPS, `no-store` on API responses. Cookies are HttpOnly, SameSite=Lax, Secure over HTTPS. |
-| Internals exposed | API docs (`/docs`, `/openapi.json`) are off when hosted. Errors report only the exception type, never URLs or keys. |
+| Internals exposed | API docs (`/docs`, `/openapi.json`) are off when hosted. Errors report only the exception type, never URLs or keys; a failed model call is logged with key-like strings hidden. |
 
-The page also tells visitors that requests go to an AI model, so they shouldn't enter personal details. On the free plan the service sleeps after 15 idle minutes and takes about a minute to wake, and files reset on restart (the samples ship with the repo).
+The page also tells visitors that requests go to an AI model, so they shouldn't enter personal details. Files written by runs reset when the service restarts; the samples ship with the repo.
 
 ---
 

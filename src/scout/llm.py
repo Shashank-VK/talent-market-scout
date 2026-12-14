@@ -12,6 +12,7 @@ Tests swap the factory with `set_model_factory(fn)`; fn(role, node, fallback) ->
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, TypeVar
 
@@ -173,6 +174,14 @@ def _attempt(llm: BaseChatModel, schema: type[T], messages: list[BaseMessage]) -
     return schema.model_validate(out)
 
 
+_SECRETISH = re.compile(r"[A-Za-z0-9_\-]{24,}")
+
+
+def log_model_failure(node: str, detail: str) -> None:
+    """One line in the server log when the AI can't be used; long key-like strings are hidden."""
+    log.warning("model call failed in %s: %s", node, _SECRETISH.sub("[hidden]", detail)[:600])
+
+
 def call_structured(
     schema: type[T],
     messages: list[BaseMessage],
@@ -203,4 +212,5 @@ def call_structured(
         return StructuredResult(_attempt(fb, schema, list(messages)), model_name(fb), True, 3, errors)
     except Exception as e:  # noqa: BLE001
         errors.append(f"fallback: {type(e).__name__}: {str(e)[:300]}")
+    log_model_failure(node, "; ".join(errors))
     raise StructuredOutputFailed("; ".join(errors))

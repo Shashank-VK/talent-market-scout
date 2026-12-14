@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langgraph.prebuilt import ToolNode
 
 from scout.constants import API_CALL_BUDGET, CALLS_PER_PASS, FETCH_TURNS_PER_PASS
-from scout.llm import get_llm, model_name, parallel_flag_supported
+from scout.llm import get_llm, log_model_failure, model_name, parallel_flag_supported
 from scout.prompts import load_prompt
 from scout.schemas import RunIssue, SearchPlan
 from scout.tools.sources import FATAL_ERRORS
@@ -161,14 +161,16 @@ def fetch_agent(state: dict[str, Any]) -> dict:
         nonlocal turns
         try:
             llm, name = _bind(fallback)
-        except Exception:  # noqa: BLE001 - no key / provider unavailable
+        except Exception as e:  # noqa: BLE001 - no key / provider unavailable
+            log_model_failure("fetch_agent", f"{type(e).__name__}: {str(e)[:300]}")
             return None
         if name not in known and name not in models:
             models.append(name)
         turns += 1
         try:
             msg = llm.invoke(history + new)
-        except Exception:  # noqa: BLE001 - provider error after the SDK retries
+        except Exception as e:  # noqa: BLE001 - provider error after the SDK retries
+            log_model_failure("fetch_agent", f"{name}: {type(e).__name__}: {str(e)[:300]}")
             return None
         return msg if isinstance(msg, AIMessage) else AIMessage(content=str(getattr(msg, "content", msg)))
 

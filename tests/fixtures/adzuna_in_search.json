@@ -1,0 +1,164 @@
+{
+ "_note": "synthetic",
+ "__CLASS__": "Adzuna::API::Response::JobSearchResults",
+ "count": 1840,
+ "mean": 750000,
+ "results": [
+  {
+   "id": "5001",
+   "title": "<strong>Senior</strong> Data Analyst",
+   "adref": "synthetic",
+   "company": {
+    "display_name": "Synthetic Co 1",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "location": {
+    "display_name": "Bangalore, Karnataka",
+    "area": [
+     "India",
+     "Karnataka",
+     "Bangalore"
+    ],
+    "__CLASS__": "Adzuna::API::Response::Location"
+   },
+   "description": "Synthetic snippet 1: SQL and Excel reporting for a retail team...",
+   "created": "2026-12-01T10:00:00Z",
+   "redirect_url": "https://www.adzuna.example.test/land/ad/5001",
+   "salary_min": 600000,
+   "salary_max": 900000,
+   "salary_is_predicted": "1",
+   "contract_time": "full_time",
+   "category": {
+    "label": "IT Jobs",
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "latitude": 12.97,
+   "longitude": 77.59,
+   "__CLASS__": "Adzuna::API::Response::Job"
+  },
+  {
+   "id": "5002",
+   "title": "Data Analyst",
+   "adref": "synthetic",
+   "company": {
+    "display_name": "Synthetic Co 2",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "location": {
+    "display_name": "Bangalore, Karnataka",
+    "area": [
+     "India",
+     "Karnataka",
+     "Bangalore"
+    ],
+    "__CLASS__": "Adzuna::API::Response::Location"
+   },
+   "description": "<b>Great</b> role xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "created": "2026-12-01T10:00:00Z",
+   "redirect_url": "https://www.adzuna.example.test/land/ad/5002",
+   "salary_min": 600000,
+   "salary_max": 900000,
+   "salary_is_predicted": 1,
+   "contract_time": "full_time",
+   "category": {
+    "label": "IT Jobs",
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "latitude": 12.97,
+   "longitude": 77.59,
+   "__CLASS__": "Adzuna::API::Response::Job"
+  },
+  {
+   "id": null,
+   "title": "Data Analyst",
+   "adref": "synthetic",
+   "company": {
+    "display_name": "Synthetic Co 3",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "location": {
+    "display_name": "Bangalore, Karnataka",
+    "area": [
+     "India",
+     "Karnataka",
+     "Bangalore"
+    ],
+    "__CLASS__": "Adzuna::API::Response::Location"
+   },
+   "description": "Synthetic snippet 3: SQL and Excel reporting for a retail team...",
+   "created": "2026-12-01T10:00:00Z",
+   "redirect_url": "https://www.adzuna.example.test/land/ad/5003",
+   "salary_min": 600000,
+   "salary_max": 900000,
+   "salary_is_predicted": "0",
+   "contract_time": "full_time",
+   "category": {
+    "label": "IT Jobs",
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "latitude": 12.97,
+   "longitude": 77.59,
+   "__CLASS__": "Adzuna::API::Response::Job"
+  },
+  {
+   "id": "5004",
+   "title": "Data Analyst",
+   "adref": "synthetic",
+   "company": {},
+   "location": {
+    "display_name": "India"
+   },
+   "description": "Synthetic snippet 4: SQL and Excel reporting for a retail team...",
+   "created": "2026-12-01T10:00:00Z",
+   "redirect_url": "https://www.adzuna.example.test/land/ad/5004",
+   "salary_min": null,
+   "salary_max": null,
+   "salary_is_predicted": 0,
+   "contract_time": "full_time",
+   "category": {
+    "label": "IT Jobs",
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "latitude": 12.97,
+   "longitude": 77.59,
+   "__CLASS__": "Adzuna::API::Response::Job"
+  },
+  {
+   "id": "5005",
+   "title": "Data Analyst",
+   "adref": "synthetic",
+   "company": {
+    "display_name": "Synthetic Co 5",
+    "__CLASS__": "Adzuna::API::Response::Company"
+   },
+   "location": {
+    "display_name": "Bangalore, Karnataka",
+    "area": [
+     "India",
+     "Karnataka",
+     "Bangalore"
+    ],
+    "__CLASS__": "Adzuna::API::Response::Location"
+   },
+   "description": "Synthetic snippet 5: SQL and Excel reporting for a retail team...",
+   "created": "2026-12-01T10:00:00Z",
+   "redirect_url": "https://www.adzuna.example.test/land/ad/5005",
+   "salary_min": 600000,
+   "salary_max": 900000,
+   "salary_is_predicted": "0",
+   "contract_time": "full_time",
+   "category": {
+    "label": "IT Jobs",
+    "tag": "it-jobs",
+    "__CLASS__": "Adzuna::API::Response::Category"
+   },
+   "latitude": 12.97,
+   "longitude": 77.59,
+   "__CLASS__": "Adzuna::API::Response::Job"
+  }
+ ]
+}

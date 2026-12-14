@@ -1,0 +1,9 @@
+{
+ "_note": "synthetic",
+ "status": "ERROR",
+ "request_id": "synthetic-req-3",
+ "error": {
+  "message": "Synthetic upstream error",
+  "code": 500
+ }
+}

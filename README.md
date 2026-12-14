@@ -144,6 +144,7 @@ graph TD;
 	assess_request(assess_request)
 	clarify(clarify)
 	plan_search(plan_search)
+	review_plan(review_plan)
 	fetch_agent(fetch_agent)
 	tools(tools<hr/><small><em>__tools = search_jobs</em></small>)
 	dedupe(dedupe)
@@ -174,7 +175,9 @@ graph TD;
 	join_batches -.-> __end__;
 	join_batches -.-> aggregate;
 	join_batches -.-> broaden_search;
-	plan_search --> fetch_agent;
+	plan_search --> review_plan;
+	review_plan -.-> __end__;
+	review_plan -.-> fetch_agent;
 	screen_batch --> join_batches;
 	tools --> fetch_agent;
 	write_brief --> render_export;
@@ -184,7 +187,7 @@ graph TD;
 	classDef last fill:#bfb6fc
 ```
 
-14 nodes and 7 routing functions. The two decisions the brief asks for are `route_after_assess` ("Request clear?") and `route_after_fetch` ("Enough postings?"). `route_after_gate` ends greetings and off-topic requests before intake, and `route_after_broaden` handles the answer to the "widen the area?" pause. The routing table is in [`docs/graph.md`](docs/graph.md).
+15 nodes and 8 routing functions. The two decisions the brief asks for are `route_after_assess` ("Request clear?") and `route_after_fetch` ("Enough postings?"). `route_after_gate` ends greetings and off-topic requests before intake, `route_after_review` handles the optional plan-review pause, and `route_after_broaden` handles the answer to the "widen the area?" pause. The routing table is in [`docs/graph.md`](docs/graph.md).
 
 `join_batches` is a node, not a conditional edge on `screen_batch`. An edge on `screen_batch` would run inside each parallel task before the other batches had merged, so it could not see the total.
 
@@ -222,16 +225,15 @@ Raw postings live in state for the analytics code. The model never sees them dur
 
 | Part | How it works |
 |---|---|
-| Where it pauses | Two places. (1) The `clarify` node calls `interrupt()` with a validated `ClarificationInterrupt`: the thread id, a nonce, the pause number, an echo of the parsed request, and 1–3 questions. Each question has options where useful and a stated default. (2) `broaden_search` pauses before it would widen the search area (`kind="widen_area"`, see below). |
+| Where it pauses | Up to three places. (1) The `clarify` node calls `interrupt()` with a validated `ClarificationInterrupt`: the thread id, a nonce, the pause number, an echo of the parsed request, and 1–3 questions. Each question has options where useful and a stated default. (2) Optional, opt-in per run: `review_plan` pauses after `plan_search` and before any fetch (`kind="plan_review"`), showing the job titles, area and date window. The user approves (skip), edits any of them, or cancels; edits are applied in Python and logged as a `PLAN_EDITED` warning. Turn it on with `scout run ... --review-plan` or the "Review the search plan first" checkbox in the web UI. (3) `broaden_search` pauses before it would widen the search area (`kind="widen_area"`, see below). |
 | Checkpointer | The graph compiles with LangGraph's `InMemorySaver`. A paused run is stored under its `thread_id`. |
 | Resume | The client sends `Command(resume=ClarificationResume)` on the same `thread_id`. Only the `clarify` node runs again, from its first line. Earlier nodes come from the checkpoint. So the payload is built purely and nothing with side effects runs before `interrupt()`. |
 | Nonce | `"{thread_id}:clarify:{attempt}"` (`"{thread_id}:widen:{level}"` for the widen question). It is the same when the node re-runs and changes for every new pause. A resume with the wrong nonce, or with an answer for a question that wasn't asked, is treated as "skip": defaults are applied and an `INVALID_RESUME` warning is logged. |
 | Actions | `answer` (partial answers allowed; unanswered questions take their default), `skip` (all defaults), `cancel` (the run ends with status `cancelled`). |
 | At most 2 clarification pauses | After the first answer, `assess_request` checks the request again. It pauses a second time only if a location problem is still unresolved (no location, unknown country, a city shared by several countries, remote with no country), or if the answer changed the role or location and a new rule fires. A vague answer does not trigger another question. The agent applies the default, logs the assumption in the run notes, and caps every confidence tag at Medium. |
 | Area is never widened without asking | Broadening level 1 stays inside the requested area. Level 2 would widen it (to the region, or country-wide), so `broaden_search` first pauses with one question: "I found only N relevant postings in X. Should I also search all of Y?" **Yes** widens the search, and every confidence tag is capped at Medium. **No** or **skip** stops searching: the brief covers only X, records an `AREA_KEPT` warning, and its confidence follows the thin-data rules (Low or Medium). **Cancel** ends the run with status `cancelled`. `route_after_broaden` sends the run to END, `aggregate` or `fetch_agent` accordingly. The question is pure computation before `interrupt()`, so the node can safely re-run on resume. If the area is already country-wide there is nothing to widen and no pause. |
-| CLI | `scout run` streams progress and reads the pause from `graph.get_state(config).interrupts`. It prints the questions with their defaults and reads answers inline. Press Enter for the default, type `/skip` for all defaults or `/cancel` to stop. Answers over 300 characters are asked for again without touching the graph. With `--answers '{...}'` the CLI answers from JSON instead. The web UI shows the same questions in the chat and resumes the same thread. |
+| CLI | `scout run` streams progress and reads the pause from `graph.get_state(config).interrupts`. It prints the questions with their defaults and reads answers inline. Press Enter for the default, type `/skip` for all defaults or `/cancel` to stop. Answers over 300 characters are asked for again without touching the graph. With `--answers '{...}'` the CLI answers from JSON instead; plan edits go under `"plan"`, e.g. `--review-plan --answers '{"q1":"software","plan":{"q3":"30 days"}}'`. The web UI shows the same questions in the chat and resumes the same thread. |
 | Clean stops | A greeting or off-topic message (caught by `gate_request`), a request that isn't a job, or a country the job source doesn't cover ends the run with a clear message and no brief. |
-| Not built | The optional plan-approval pause (approve the search plan before fetching). |
 
 ---
 
@@ -343,7 +345,7 @@ Copy `.env.example` to `.env`. Never commit `.env`.
 uv run pytest -q -p no:warnings
 ```
 
-531 tests, all offline, in about 30 seconds. They use fake models and recorded HTTP fixtures, so no keys or quota are needed. They cover the off-topic gate, the routing functions, reducers, the interrupt and resume protocol (nonce, skip, cancel, invalid resume, and the widen-area question: yes, no, cancel), the tool's budget gate, dedupe keys, pay parsing and annualisation, confidence tags, every outlook row, the number audit, the PDF report, the preference store, the web API (start, pause and resume, stop, history, downloads, currency rates) and the full compiled graph. One graph test runs a market with 250 postings and checks that every one is labelled, in batches of 15, and counted once. Live tests are marked `live` and run only with `SCOUT_LIVE=1`.
+554 tests, all offline, in about 30 seconds. They use fake models and recorded HTTP fixtures, so no keys or quota are needed. They cover the off-topic gate, the routing functions, reducers, the interrupt and resume protocol (nonce, skip, cancel, invalid resume, the widen-area question: yes, no, cancel, and the plan review: approve, edit, cancel), the tool's budget gate, dedupe keys, pay parsing and annualisation, confidence tags, every outlook row, the number audit, the PDF report, the preference store, the web API (start, pause and resume, stop, history, downloads, currency rates) and the full compiled graph. One graph test runs a market with 250 postings and checks that every one is labelled, in batches of 15, and counted once. Live tests are marked `live` and run only with `SCOUT_LIVE=1`.
 
 Two live checks were run by hand, with the scripts in `scripts/`:
 
@@ -401,7 +403,7 @@ The Bangalore pay band is directional only. 76 of 87 relevant postings stated no
 - **Display currency is approximate.** The web UI's currency conversion uses a public rate feed, refreshed at most daily. It is for display only and never appears in the brief or its files.
 - **Stop is not instant.** The web UI's Stop button takes effect after the current step; a model call already in flight finishes first.
 - **Web runs in progress are lost on restart.** Live web runs (including a run paused on a question) are held in memory. Finished runs reload from `outputs/`.
-- **Not built:** the optional plan-approval pause, and currency conversion inside the brief (pay in a foreign currency is excluded, not converted).
+- **Not built:** currency conversion inside the brief (pay in a foreign currency is excluded, not converted).
 
 ---
 

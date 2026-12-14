@@ -52,6 +52,7 @@ NEXT_STAGE = {
     "assess_request": ("planning", "Planning the search"),
     "clarify": ("reading", "Reading your answers"),
     "plan_search": ("searching", "Searching job postings"),
+    "review_plan": ("searching", "Searching job postings"),
     "fetch_agent": ("searching", "Searching job postings"),
     "tools": ("searching", "Searching job postings"),
     "broaden_search": ("searching", "Searching more job titles and dates"),
@@ -69,6 +70,7 @@ PRIOR_TOTAL_S = 100.0      # a typical run end to end, used until enough of this
 
 class StartBody(BaseModel):
     request: str = Field(min_length=1, max_length=500)
+    review_plan: bool = False          # opt-in second pause: approve / edit the search plan
 
 
 class AuthBody(BaseModel):
@@ -278,7 +280,9 @@ def _load_saved(rid: str, info: dict[str, Any]) -> dict[str, Any] | None:
     files = {k: f"/api/runs/{rid}/files/{k}" for k, n in FILE_NAMES.items() if (info["dir"] / n).is_file()}
     req = info["request"] or f"{brief.request.role}, {brief.request.location or brief.request.country}"
     qa = [{"q": q.question, "a": q.answer or (q.default_applied or "(default)"),
-           "kind": "widen_area" if q.question.startswith("I found only") else "clarification"}
+           "kind": "widen_area" if q.question.startswith("I found only")
+           else "plan_review" if q.question_id and q.question.startswith(("Job titles to search:", "Area:", "How recent:"))
+           else "clarification"}
           for q in brief.run_notes.questions_and_answers]
     lines: list[str] = []
     try:
@@ -435,7 +439,10 @@ def create_app(graph: Any = None, guard: Guard | None = None) -> FastAPI:
         vid = me(request)
         run = runs[tid] = Run(tid, text, owner=vid)
         user = f"web-{vid}" if guard.public and vid else "web"     # remembered preferences per visitor
-        start(run, {"user_request": text, "user_id": user, "thread_id": tid})
+        payload: dict[str, Any] = {"user_request": text, "user_id": user, "thread_id": tid}
+        if body.review_plan:
+            payload["review_plan"] = True
+        start(run, payload)
         return {"id": tid}
 
     @app.get("/api/history")
@@ -509,7 +516,10 @@ def create_app(graph: Any = None, guard: Guard | None = None) -> FastAPI:
             if action == "answer":
                 run.qa += [{"q": t, "a": answers.get(i, "(default)"), "kind": kind} for i, t in qs.items()]
             else:
-                if kind == "widen_area":
+                if kind == "plan_review":
+                    run.qa.append({"q": "Search plan", "kind": kind,
+                                   "a": "approved as planned" if action == "skip" else "cancelled"})
+                elif kind == "widen_area":
                     run.qa.append({"q": next(iter(qs.values())), "kind": kind,
                                    "a": "No, keep it here" if action == "skip" else "Cancel"})
                 else:

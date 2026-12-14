@@ -21,6 +21,7 @@ graph TD;
 	assess_request(assess_request)
 	clarify(clarify)
 	plan_search(plan_search)
+	review_plan(review_plan)
 	fetch_agent(fetch_agent)
 	tools(tools<hr/><small><em>__tools = search_jobs</em></small>)
 	dedupe(dedupe)
@@ -51,7 +52,9 @@ graph TD;
 	join_batches -.-> __end__;
 	join_batches -.-> aggregate;
 	join_batches -.-> broaden_search;
-	plan_search --> fetch_agent;
+	plan_search --> review_plan;
+	review_plan -.-> __end__;
+	review_plan -.-> fetch_agent;
 	screen_batch --> join_batches;
 	tools --> fetch_agent;
 	write_brief --> render_export;
@@ -70,6 +73,7 @@ graph TD;
 | `assess_request` | Run the ambiguity rules, the LLM backstop, and merge answers after a pause | Yes (backstop and answer merge) |
 | `clarify` | `interrupt()` with 1–3 questions; validate the resume and its nonce | No |
 | `plan_search` | Build the search plan: model-drafted title variants; Python sets location, window and target | Yes (title variants only) |
+| `review_plan` | Optional second pause (only when the run was started with `review_plan`, e.g. `--review-plan` or the web checkbox): `interrupt()` shows the titles, area and date window; the user approves, edits or cancels before any fetch | No |
 | `fetch_agent` | One model turn with `search_jobs` bound; checks caps first | Yes (reasoning model, tool calling) |
 | `tools` | LangGraph `ToolNode` running `search_jobs` (budget gate, HTTP, compact `ToolMessage`) | No |
 | `dedupe` | Exact-key dedupe over all raw postings so far | No |
@@ -82,13 +86,14 @@ graph TD;
 
 ## Routing functions
 
-All seven are pure: they read state and return the next node (or a list of `Send`). Six are in `src/scout/routing.py`; `dispatch_batches` is in `src/scout/nodes/screen.py` because it builds `Send` payloads. Rules are checked top to bottom; the first match wins.
+All eight are pure: they read state and return the next node (or a list of `Send`). Seven are in `src/scout/routing.py`; `dispatch_batches` is in `src/scout/nodes/screen.py` because it builds `Send` payloads. Rules are checked top to bottom; the first match wins.
 
 | Function | After | Decides | Rules |
 |---|---|---|---|
 | `route_after_gate` | `gate_request` | Hiring request or not | Greeting or off-topic, with status `stopped_not_a_job` → END. Hiring, unclear, or the classifier failed → `intake`. |
 | `route_after_assess` | `assess_request` | **"Request clear?"** | Status is cancelled, not a job, unsupported market or failed → END. Still ambiguous and fewer than 2 pauses so far → `clarify`. Otherwise → `plan_search` (anything still unclear is resolved by defaults, logged as assumptions, with confidence capped at Medium). |
 | `route_after_clarify` | `clarify` | Cancel or continue | The user chose cancel → END. Answer or skip → back to `assess_request`, which merges the answers and checks the request again. |
+| `route_after_review` | `review_plan` | Approve or stop | The user cancelled at the plan review → END. Approved, edited, or no review asked for → `fetch_agent`. |
 | `route_after_fetch_agent` | `fetch_agent` | Run a tool or stop fetching | The last message is an `AIMessage` with tool calls → `tools`. A fatal fetch error, a text reply, or caps reached → `dedupe`. |
 | `dispatch_batches` | `dedupe` | Parallel fan-out | Postings not yet labelled, or whose salary changed since labelling → one `Send("screen_batch", BatchInput)` per 15 postings. Nothing new → `join_batches`. |
 | `route_after_fetch` | `join_batches` | **"Enough postings?"** | Status failed (nothing could be fetched or labelled) → END. 60 or more relevant postings → `aggregate`. Fewer than 2 broadenings, call budget left, no fatal error → `broaden_search`. Otherwise → `aggregate`, with a warning that the target was missed. |

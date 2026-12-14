@@ -74,6 +74,8 @@ class ScoutState(TypedDict, total=False):
     clarification_attempts: int
     widen_declined: bool            # user said no to widening the area: go to aggregate
     clarify_action: Literal["answer", "skip", "cancel"] | None
+    review_plan: bool                # opt-in: pause after plan_search so the user can approve / edit the plan
+    plan_reviewed: bool
     assumptions_made: Annotated[list[str], operator.add]
     confidence_cap: Confidence
     pre_answer_role: str | None     # role/location before the last answer (pivot detection)

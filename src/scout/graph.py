@@ -1,9 +1,9 @@
-"""The LangGraph topology (PRD §3.2): 14 nodes, 7 routing functions.
+"""The LangGraph topology (PRD §3.2): 15 nodes, 8 routing functions.
 
 START → gate_request ─┬─ END (greeting / off-topic: short reply, stopped_not_a_job)
                       └─ intake → assess_request ─┬─ clarify ↺ assess_request   (interrupt #1, ≤ 2 pauses)
                                                   ├─ END (cancelled / not a job / unsupported market / failed)
-                                                  └─ plan_search → fetch_agent ⇄ tools  (real bind_tools calls)
+                                                  └─ plan_search → review_plan (opt-in pause) → fetch_agent ⇄ tools
 fetch_agent → dedupe ─Send×k→ screen_batch → join_batches ─┬─ broaden_search → fetch_agent (≤ 2)
                                                            ├─ aggregate → write_brief → render_export → END
                                                            └─ END (failed: nothing fetched)
@@ -25,7 +25,7 @@ from scout.nodes.dedupe import dedupe_node
 from scout.nodes.fetch import fetch_agent, make_tool_node
 from scout.nodes.gate import gate_request
 from scout.nodes.intake import intake
-from scout.nodes.plan import broaden_search, plan_search
+from scout.nodes.plan import broaden_search, plan_search, review_plan
 from scout.nodes.render import render_export
 from scout.nodes.screen import dispatch_batches, join_batches, screen_batch
 from scout.nodes.write import write_brief
@@ -36,6 +36,7 @@ from scout.routing import (
     route_after_fetch,
     route_after_fetch_agent,
     route_after_gate,
+    route_after_review,
 )
 import scout.schemas as _schemas
 from scout.schemas import BatchInput
@@ -60,6 +61,7 @@ def build_graph(checkpointer: Any | None = None, store: Any | None = None):
     g.add_node("assess_request", assess_request)
     g.add_node("clarify", clarify)
     g.add_node("plan_search", plan_search)
+    g.add_node("review_plan", review_plan)
     g.add_node("fetch_agent", fetch_agent)
     g.add_node("tools", make_tool_node())
     g.add_node("dedupe", dedupe_node)
@@ -76,7 +78,8 @@ def build_graph(checkpointer: Any | None = None, store: Any | None = None):
     g.add_edge("intake", "assess_request")
     g.add_conditional_edges("assess_request", route_after_assess, ["clarify", "plan_search", END])
     g.add_conditional_edges("clarify", route_after_clarify, ["assess_request", END])
-    g.add_edge("plan_search", "fetch_agent")
+    g.add_edge("plan_search", "review_plan")
+    g.add_conditional_edges("review_plan", route_after_review, ["fetch_agent", END])
     g.add_conditional_edges("fetch_agent", route_after_fetch_agent, ["tools", "dedupe"])
     g.add_edge("tools", "fetch_agent")
     g.add_conditional_edges("dedupe", dispatch_batches, ["screen_batch", "join_batches"])

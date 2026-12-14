@@ -258,7 +258,7 @@ class RequestEcho(BaseModel):
 
 
 class ClarificationInterrupt(_Strict):
-    kind: Literal["clarification", "widen_area"] = "clarification"
+    kind: Literal["clarification", "widen_area", "plan_review"] = "clarification"
     thread_id: str
     nonce: str
     attempt: int = Field(ge=1, le=2)

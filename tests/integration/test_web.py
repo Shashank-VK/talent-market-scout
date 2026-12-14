@@ -179,3 +179,18 @@ def test_fx_get_rates_validates_and_caches():
     assert fx.get_rates("12$", client=client) is None and len(calls) == 1               # never sent
     failing = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, json={})))
     assert fx.get_rates("GBP", client=failing) is None
+
+
+def test_web_review_plan_pause_edit_then_done():
+    model = ScenarioLLM(plan=PlanDraft(title_variants=["Data Analyst"]))
+    c = _client(model, FakeSource())
+    rid = c.post("/api/runs", json={"request": "Data Analyst, Bangalore", "review_plan": True}).json()["id"]
+    s = _wait(c, rid)
+    assert s["state"] == "paused" and s["interrupt"]["kind"] == "plan_review"
+    assert len(s["interrupt"]["questions"]) == 3
+    r = c.post(f"/api/runs/{rid}/resume", json={"nonce": s["interrupt"]["nonce"], "action": "answer",
+                                                 "answers": {"q1": "Data Engineer"}})
+    assert r.status_code == 200
+    s = _wait(c, rid, until=("done", "error"))
+    assert s["state"] == "done", s
+    assert any(x["kind"] == "plan_review" for x in s["qa"])

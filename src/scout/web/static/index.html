@@ -288,6 +288,7 @@
   .composer textarea::placeholder { color: var(--faint); }
   .composer .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .composer .hint { font-size: 13.5px; color: var(--muted); }
+  .composer .rp { font-size: 13.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-left: auto; margin-right: 8px; cursor: pointer; white-space: nowrap; }
   .send { width: 36px; height: 36px; border-radius: 11px; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; transition: transform .12s, filter .12s; }
   .send:hover:not(:disabled) { filter: brightness(1.06); }
   .send:disabled { opacity: .35; cursor: default; }
@@ -361,6 +362,7 @@
       <label for="input" class="sr">Role and location</label>
       <textarea id="input" rows="1" maxlength="500" placeholder="Which role, and where? e.g. Data Analyst, Bangalore"></textarea>
       <div class="bar"><span class="hint" id="chint">Enter to send · Shift+Enter for a new line</span>
+        <label class="rp" title="Pause after planning so you can approve or edit the search before it runs"><input type="checkbox" id="rplan"> Review the search plan first</label>
         <button class="send" id="send" type="submit" title="Send" aria-label="Send" disabled></button></div>
     </form>
     <div class="fine">An AI model reads and labels every posting in batches; the numbers are then counted in code from those labels.</div>
@@ -587,7 +589,7 @@ $("composer").onsubmit = async (e) => {
   $("cerr").textContent = "";
   $("send").disabled = true;
   try {
-    const r = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({request})});
+    const r = await fetch("/api/runs", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({request, review_plan: !!$("rplan")?.checked})});
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.id) throw new Error(typeof d.detail === "string" ? d.detail : "Please type a role and a location.");
     input.value = ""; autosize();
@@ -857,10 +859,11 @@ async function requestStop() {
   poll(current);
 }
 
-/* ---------- questions (clarification / widen_area) ---------- */
+/* ---------- questions (clarification / widen_area / plan_review) ---------- */
 function questions(intr, maxChars) {
-  const widen = intr.kind === "widen_area";
+  const widen = intr.kind === "widen_area", plan = intr.kind === "plan_review";
   const intro = widen ? "Not many postings there. Want me to look wider?"
+    : plan ? "Here is my search plan. Change anything, or approve it as it is:"
     : (intr.attempt > 1 ? "One more thing, so the numbers match what you mean:" : "Before I search, a couple of questions so the numbers match what you mean:");
   const qs = Array.isArray(intr.questions) ? intr.questions : [];
   return `<div><p>${esc(intro)}</p>
@@ -871,7 +874,7 @@ function questions(intr, maxChars) {
         <input type="text" maxlength="${Number(maxChars) || 300}" placeholder="Or type your own answer" aria-labelledby="qt-${esc(q.id)}">
         ${q.default_assumption ? `<div class="def">If left blank: ${esc(q.default_assumption)}</div>` : ""}</div>`).join("")}
       <div class="acts"><button type="button" class="btn primary" data-a="answer">Continue</button>
-        <button type="button" class="btn" data-a="skip">${widen ? "Keep it here" : "Use defaults"}</button>
+        <button type="button" class="btn" data-a="skip">${widen ? "Keep it here" : plan ? "Approve plan" : "Use defaults"}</button>
         <button type="button" class="btn" data-a="cancel">Cancel</button></div>
       <div class="inerr hidden" role="alert"></div>
     </div></div>`;

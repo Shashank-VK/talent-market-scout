@@ -1,6 +1,7 @@
 """CLI entry point (PRD §4.4 "Run, pause and resume", CLI column; ADR-07; NFR-13 UTF-8).
 
     scout run "Data Analyst, Bangalore" [--user ID] [--answers '{"q1":"software","q2":"Austin"}']
+    scout run "Engineer, Texas" --review-plan   # also pause to approve / edit the search plan
 
 Streams progress, pauses inline for clarification (Enter = default, /skip, /cancel), resumes on the
 same thread with `Command(resume=...)`, then prints the outlook, summary and file paths.
@@ -46,6 +47,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--user", default="local", help="user id (for stored preferences)")
     run.add_argument("--answers", default=None,
                      help='answers as JSON, e.g. \'{"q1":"software","q2":"Austin"}\' (non-interactive)')
+    run.add_argument("--review-plan", action="store_true",
+                     help="pause after planning so you can approve or edit the search plan before any fetch")
     web = sub.add_parser("web", help="start the local web UI")
     web.add_argument("--port", type=int, default=8000)
     web.add_argument("--host", default="127.0.0.1", help="0.0.0.0 when hosting (e.g. in Docker)")
@@ -54,7 +57,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _print_questions(intr: ClarificationInterrupt) -> None:
-    print(f"\nA few questions before searching (pause {intr.attempt} of {MAX_CLARIFY}):")
+    if intr.kind == "plan_review":
+        print("\nHere is the search plan. Approve it (Enter on each line keeps it), edit it, or /cancel:")
+    elif intr.kind == "widen_area":
+        print("\nNot many postings there:")
+    else:
+        print(f"\nA few questions before searching (pause {intr.attempt} of {MAX_CLARIFY}):")
     for q in intr.questions:
         print(f"  {q.id}. {q.text}")
         if q.options:
@@ -92,6 +100,10 @@ def ask_interactive(intr: ClarificationInterrupt, read: Callable[[str], str] = i
 
 def scripted_resume(intr: ClarificationInterrupt, answers: dict[str, Any]) -> ClarificationResume:
     """`--answers`: keep the ids asked at this pause; nothing left → skip (defaults)."""
+    if intr.kind == "plan_review":       # plan edits live under "plan", so q1/q2 of the clarification never leak in
+        answers = answers.get("plan") or {} if isinstance(answers, dict) else {}
+        if not isinstance(answers, dict):
+            answers = {}
     action = str(answers.get("action", "answer")) if isinstance(answers, dict) else "answer"
     if action in ("skip", "cancel"):
         return ClarificationResume(nonce=intr.nonce, action=action)  # type: ignore[arg-type]
@@ -145,7 +157,7 @@ def _report(values: dict[str, Any]) -> int:
 
 
 def run(request: str, user: str = "local", answers: dict[str, Any] | None = None,
-        read: Callable[[str], str] = input, graph: Any = None) -> int:
+        read: Callable[[str], str] = input, graph: Any = None, review_plan: bool = False) -> int:
     """Start → stream → (pause → answer → resume)* → report. Returns the exit code."""
     from scout.nodes.intake import validate_request   # lazy: owned by another build agent
 
@@ -166,6 +178,8 @@ def run(request: str, user: str = "local", answers: dict[str, Any] | None = None
     config = run_config(thread_id)
     print(f"Researching: {text}  (thread {thread_id})")
     payload: Any = {"user_request": text, "user_id": user, "thread_id": thread_id}
+    if review_plan:
+        payload["review_plan"] = True
     for _ in range(MAX_CLARIFY + 2):          # each pass ends at an interrupt or at END
         _stream(graph, payload, config)
         snap = graph.get_state(config)
@@ -197,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"--answers must be a JSON object like '{{\"q1\":\"software\"}}' ({e})")
             return 1
     try:
-        code = run(args.request, user=args.user, answers=answers)
+        code = run(args.request, user=args.user, answers=answers, review_plan=args.review_plan)
     except KeyboardInterrupt:
         print("\nInterrupted.")
         code = 1

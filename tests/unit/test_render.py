@@ -231,3 +231,20 @@ def test_cli_interactive_defaults_skip_cancel():
 def test_cli_rejects_empty_request():
     assert cli.main(["run", "   "]) == 1
     assert cli.main(["run", "Data Analyst", "--answers", "[1,2]"]) == 1
+
+
+def test_cli_review_plan_flag_and_scripted_plan_edits():
+    st = brief_state(narrative=good())
+    final = {"execution_status": "completed", "market_brief": st["market_brief"], "export_paths": {}}
+    plan_intr = {**_interrupt(), "kind": "plan_review", "nonce": "x:plan:1",
+                 "questions": [{"id": "q1", "text": "Job titles to search: Software Engineer. Edit?",
+                                "reason_code": "PLAN_TITLES", "default_assumption": "Keep these titles"}]}
+    g = FakeGraph(final, plan_intr)
+    code = cli.run("Engineer, Texas", answers={"q1": "civil", "plan": {"q1": "Backend Engineer"}},
+                   graph=g, review_plan=True)
+    assert code == 0
+    assert g.inputs[0]["review_plan"] is True
+    assert g.inputs[1].resume["answers"] == {"q1": "Backend Engineer"}   # the clarification q1 never leaks in
+    g2 = FakeGraph(final, plan_intr)
+    cli.run("Engineer, Texas", answers={"q1": "civil"}, graph=g2, review_plan=True)
+    assert g2.inputs[1].resume["action"] == "skip"                       # no plan edits -> approve as planned

@@ -63,6 +63,13 @@ def route_after_fetch(state: dict[str, Any]) -> str:
     return "aggregate"
 
 
+def route_after_review(state: dict[str, Any]) -> str:
+    """After review_plan: cancelled -> END; approved / edited / not asked -> fetch_agent."""
+    if state.get("execution_status") in STOP_STATUSES:
+        return END
+    return "fetch_agent"
+
+
 def route_after_broaden(state: dict[str, Any]) -> str:
     """After broaden_search: cancelled -> END; user kept the area -> aggregate; else fetch again."""
     if state.get("execution_status") in STOP_STATUSES:

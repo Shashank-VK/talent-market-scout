@@ -336,3 +336,89 @@ def _ask_to_widen(state: dict[str, Any], loc: str, new_loc: str | None, level: i
                  default_applied=None if answer or action == "cancel" else q.default_assumption,
                  question_id="q1", attempt=1)]
     return decision, qa, issues
+
+
+# -----------------------------------------------------------------------------
+# Optional pause: the user approves or edits the search plan before any fetch
+# -----------------------------------------------------------------------------
+PLAN_WINDOWS = (30, 60)   # first-pass windows the user may pick (90 is reserved for broadening)
+
+
+def _plan_location(plan: SearchPlan) -> str:
+    return plan.location or COUNTRY_NAMES.get(plan.country, plan.country)
+
+
+def plan_question(state: dict[str, Any], plan: SearchPlan) -> ClarificationInterrupt:
+    """Pure: the 'here is my search plan' interrupt payload (3 questions: titles, area, window)."""
+    thread_id = state.get("thread_id") or ""
+    titles = "; ".join(plan.title_variants)
+    loc = _plan_location(plan)
+    qs = [
+        ClarifyingQuestion(id="q1", text=f"Job titles to search: {titles}. Edit the list (separate with ;) or leave it."[:200],
+                           reason_code="PLAN_TITLES", default_assumption="Keep these titles"),
+        ClarifyingQuestion(id="q2", text=f"Area: {loc}. Search somewhere else?"[:200], reason_code="PLAN_AREA",
+                           default_assumption=f"Keep {loc}"[:120]),
+        ClarifyingQuestion(id="q3", text=f"How recent: postings from the last {plan.date_range} days. Change it?",
+                           reason_code="PLAN_WINDOW", options=[f"{d} days" for d in PLAN_WINDOWS],
+                           default_assumption=f"Keep {plan.date_range} days"),
+    ]
+    echo = RequestEcho(role=state.get("role"), location=state.get("location"), country=state.get("country"),
+                       seniority=state.get("seniority"), work_mode=state.get("work_mode"),
+                       requested_currency=state.get("requested_currency"), budget_note=state.get("budget_note"))
+    return ClarificationInterrupt(kind="plan_review", thread_id=thread_id, nonce=f"{thread_id}:plan:1",
+                                  attempt=1, request_echo=echo, questions=qs)
+
+
+def apply_plan_edits(plan: SearchPlan, answers: dict[str, str]) -> tuple[SearchPlan, list[str]]:
+    """Pure: apply the user's edits; anything unusable is ignored and the original kept. Returns (plan, changes)."""
+    upd: dict[str, Any] = {}
+    changes: list[str] = []
+    raw = (answers.get("q1") or "").strip()
+    if raw:
+        titles = _unique([t for t in re.split(r"[;,\n]", raw) if t.strip()], MAX_TITLE_VARIANTS)
+        if titles and titles != plan.title_variants:
+            upd["title_variants"] = titles
+            changes.append("titles: " + "; ".join(titles))
+    loc = re.sub(r"\s+", " ", answers.get("q2") or "").strip()[:80]
+    if loc and loc.casefold() != _plan_location(plan).casefold():
+        upd["location"] = loc
+        changes.append(f"area: {loc}")
+    m = re.search(r"\d+", answers.get("q3") or "")
+    if m and int(m.group()) in PLAN_WINDOWS and int(m.group()) != plan.date_range:
+        upd["date_range"] = int(m.group())
+        changes.append(f"window: last {m.group()} days")
+    if not upd:
+        return plan, []
+    return SearchPlan.model_validate(plan.model_copy(update=upd).model_dump()), changes
+
+
+def review_plan(state: dict[str, Any]) -> dict:
+    """Optional pause (opt-in per run: `review_plan`): approve / edit / cancel the plan before fetching."""
+    plan: SearchPlan | None = state.get("search_plan")
+    if not state.get("review_plan") or plan is None:
+        return {}
+    payload = plan_question(state, plan)
+    resume: Any = interrupt(payload.model_dump())          # nothing side-effecting above (safe re-run)
+    issues: list[RunIssue] = []
+    try:
+        r = ClarificationResume.model_validate(resume)
+        if r.nonce != payload.nonce:
+            raise ValueError("nonce mismatch")
+        action, answers = r.action, dict(r.answers)
+    except (ValidationError, ValueError, TypeError):
+        action, answers = "skip", {}
+        issues.append(RunIssue(code="INVALID_RESUME", message="Invalid answer to the search-plan review; kept the plan"))
+    qa = [QAPair(question=q.text, answer=(answers.get(q.id) or "").strip(), answered=bool((answers.get(q.id) or "").strip()),
+                 default_applied=None if (answers.get(q.id) or "").strip() or action == "cancel" else q.default_assumption,
+                 question_id=q.id, attempt=1) for q in payload.questions]
+    if action == "cancel":
+        return {"execution_status": "cancelled", "questions_and_answers": qa, "warnings": issues}
+    new_plan, changes = apply_plan_edits(plan, answers if action == "answer" else {})
+    out: dict[str, Any] = {"questions_and_answers": qa, "plan_reviewed": True}
+    if changes:
+        out.update({"search_plan": new_plan, "search_plans_used": [new_plan],
+                    "assumptions_made": ["Search plan edited by you: " + ", ".join(changes)]})
+        issues.append(RunIssue(code="PLAN_EDITED", message="You edited the search plan: " + ", ".join(changes)))
+    if issues:
+        out["warnings"] = issues
+    return out

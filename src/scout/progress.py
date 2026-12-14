@@ -60,6 +60,11 @@ def _update_text(node: str, upd: dict[str, Any]) -> str | None:
             return None
         prefix = "Search plan" if node == "plan_search" else f"Broadening (level {getattr(plan, 'broaden_level', '?')})"
         return f"{prefix}: {_plan_text(plan)}"
+    if node == "review_plan":
+        if not upd.get("plan_reviewed"):
+            return None
+        plan = upd.get("search_plan")
+        return f"Search plan edited: {_plan_text(plan)}" if plan is not None else "Search plan approved"
     if node == "tools":
         log = upd.get("fetch_log") or []
         fetched = sum(getattr(r, "fetched_count", 0) for r in log)

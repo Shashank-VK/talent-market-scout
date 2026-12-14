@@ -1,0 +1,40 @@
+# Salary normalisation rules (PRD §4.6B, [REVIEW A-13]). Read by scout.analysis.salary.
+# Bands: a value v is in a band when min <= v < max (year has no max). Values in a gap between
+# bands are AMBIGUOUS_PERIOD unless an explicit marker or the LLM tag places them.
+# Weekly pay has no band: it is assigned only from an explicit marker or the LLM tag.
+
+# Currency groups -> which band table applies. A group with no [bands.*] table has no bands
+# (the LLM tag or an explicit marker is required).
+[groups]
+major = ["USD", "GBP", "EUR", "CAD", "AUD", "NZD", "CHF", "SGD"]
+inr = ["INR"]
+none = ["BRL", "MXN", "PLN", "ZAR"]
+
+[bands.major]
+hour = { min = 7, max = 150 }
+day = { min = 250, max = 1500 }
+month = { min = 2000, max = 15000 }
+year = { min = 20000 }
+
+[bands.inr]
+hour = { min = 100, max = 2000 }
+day = { min = 2000, max = 8000 }
+month = { min = 8000, max = 150000 }
+year = { min = 300000 }
+
+# Annual sanity bounds [lo, hi] (inclusive). Currencies not listed: no absolute bound (IQR fence only).
+[bounds]
+USD = [15000, 1000000]
+GBP = [12000, 750000]
+EUR = [12000, 750000]
+CAD = [15000, 1200000]
+AUD = [15000, 1200000]
+NZD = [15000, 1200000]
+SGD = [15000, 1200000]
+CHF = [15000, 1200000]
+INR = [100000, 20000000]
+
+# Local currencies for which a bare "$" is local (anything else -> "$" means USD, i.e. foreign).
+# MXN added: Mexican postings write pesos as "$".
+[currency]
+dollar_local = ["USD", "CAD", "AUD", "NZD", "SGD", "MXN"]

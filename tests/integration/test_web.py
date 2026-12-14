@@ -85,8 +85,95 @@ def test_web_history_lists_saved_and_live_runs():
     rid = c.post("/api/runs", json={"request": "Data Analyst, Bangalore"}).json()["id"]
     _wait(c, rid)
     hist = c.get("/api/history").json()
-    assert any(h["id"] == rid and h["title"] == "Data Analyst, Bangalore" for h in hist)
+    assert any(h["id"] == rid and h["title"] == "Data Analyst · Bangalore" for h in hist)   # content, not typed text
     fresh = TestClient(create_app())          # "restart": the finished run is read back from outputs/
     s = fresh.get(f"/api/runs/{rid}").json()
     assert s["state"] == "done" and s["result"]["brief"]["outlook"]["label"]
     assert any(h["id"] == rid for h in fresh.get("/api/history").json())
+
+
+def test_web_title_progress_and_steps_survive_restart():
+    c = _client(ScenarioLLM(), FakeSource())
+    rid = c.post("/api/runs", json={"request": "data analyst bangalore pls"}).json()["id"]
+    seen_pct: list[float] = []
+    end = time.time() + 60
+    while time.time() < end:
+        s = c.get(f"/api/runs/{rid}").json()
+        if s.get("progress"):
+            seen_pct.append(s["progress"]["pct"])
+            assert s["progress"]["stage"] and s["progress"]["label"]
+        if s["state"] != "running":
+            break
+        time.sleep(0.02)
+    assert s["state"] == "done" and s["progress"] is None
+    assert seen_pct == sorted(seen_pct)                        # the bar never moves backwards
+    assert s["title"] == "Data Analyst · Bangalore" and s["request"] == "data analyst bangalore pls"
+    b = s["result"]["brief"]
+    assert "p25_raw" in (b["recommendations"]["band"] or {"p25_raw": None})
+    assert isinstance(b["seniority_mix"], list)
+    fresh = TestClient(create_app())
+    saved = fresh.get(f"/api/runs/{rid}").json()
+    assert saved["lines"] and saved["title"] == "Data Analyst · Bangalore"
+
+
+def test_web_stop_ends_a_running_run():
+    import threading
+
+    gate = threading.Event()
+
+    class SlowSource(FakeSource):
+        def search(self, query, pass_no):
+            gate.wait(5)
+            return super().search(query, pass_no)
+
+    c = _client(ScenarioLLM(), SlowSource())
+    rid = c.post("/api/runs", json={"request": "Data Analyst, Bangalore"}).json()["id"]
+    assert c.post(f"/api/runs/{rid}/stop").json() == {"ok": "stopping"}
+    assert c.get(f"/api/runs/{rid}").json()["stopping"] is True
+    gate.set()
+    s = _wait(c, rid)
+    assert s["state"] == "done" and s["result"]["status"] == "stopped"
+    assert c.post(f"/api/runs/{rid}/stop").status_code == 409
+
+
+def test_web_widen_question_pauses_and_keep_continues():
+    model = ScenarioLLM(intake=IntakeParse(role="Data Analyst", location="Hubballi", country="in",
+                                           parent_region="Karnataka"))
+    c = _client(model, FakeSource(per_call=lambda q, p: 2, city="Hubballi", region="Karnataka"))
+    rid = c.post("/api/runs", json={"request": "Data Analyst, Hubballi"}).json()["id"]
+    s = _wait(c, rid)
+    assert s["state"] == "paused" and s["interrupt"]["kind"] == "widen_area"
+    r = c.post(f"/api/runs/{rid}/resume", json={"nonce": s["interrupt"]["nonce"], "action": "skip"})
+    assert r.status_code == 200
+    s = _wait(c, rid)
+    assert s["state"] == "done" and s["result"]["brief"]["scope"]["widened"] is False
+    assert s["qa"][-1]["kind"] == "widen_area" and s["qa"][-1]["a"] == "No, keep it here"
+
+
+def test_web_fx_endpoint(monkeypatch):
+    c = _client(ScenarioLLM(), FakeSource())
+    monkeypatch.setattr("scout.web.fx.get_rates",
+                        lambda base: {"base": base, "date": "Mon, 14 Dec 2026", "rates": {"USD": 0.012}}
+                        if base == "INR" else None)
+    assert c.get("/api/fx", params={"base": "INR"}).json()["rates"]["USD"] == 0.012
+    assert c.get("/api/fx", params={"base": "XXX"}).status_code == 503
+
+
+def test_fx_get_rates_validates_and_caches():
+    import httpx
+
+    from scout.web import fx
+
+    fx._cache.clear()
+    calls = []
+
+    def handler(req):
+        calls.append(str(req.url))
+        return httpx.Response(200, json={"result": "success", "time_last_update_utc": "Mon, 14 Dec 2026 00:00",
+                                         "rates": {"USD": 0.012, "EUR": 0.011, "bad": 1}})
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    assert fx.get_rates("inr", client=client)["rates"] == {"USD": 0.012, "EUR": 0.011}
+    assert fx.get_rates("INR", client=client)["base"] == "INR" and len(calls) == 1      # cached
+    assert fx.get_rates("12$", client=client) is None and len(calls) == 1               # never sent
+    failing = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, json={})))
+    assert fx.get_rates("GBP", client=failing) is None

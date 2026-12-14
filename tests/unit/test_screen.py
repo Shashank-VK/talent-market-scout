@@ -87,7 +87,7 @@ def test_screen_batch_happy_path_writes_only_reducer_fields():
     b = _batch(5)
     model = _install(_echo(), _echo())
     out = screen_batch(b)
-    assert set(out) == {"batch_results", "screened_ids"}
+    assert set(out) == {"batch_results", "screened_ids", "models_used"}  # all append/merge reducers
     assert set(out["batch_results"]) == set(b.id_map.values())
     assert out["screened_ids"] == b.salary_sigs
     assert model.structured_schemas == [BatchLabels]
@@ -144,7 +144,7 @@ def test_ut_scr_04_injection_is_data_inside_delimiters():
     assert body.count("</posting_data>") == 2 and body.count("<posting_data") == 2
     assert _pids(msgs) == ["P01", "P02"]
     assert all(lab.relevance == "irrelevant" for lab in out["batch_results"].values())
-    assert set(out) == {"batch_results", "screened_ids"}
+    assert set(out) == {"batch_results", "screened_ids", "models_used"}  # all append/merge reducers
 
 
 def test_screen_prompt_lists_canonical_skills(monkeypatch):

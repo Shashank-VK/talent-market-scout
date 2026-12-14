@@ -124,9 +124,10 @@ def build_messages(batch: BatchInput, postings: list[PostingForLLM]) -> list[Any
             HumanMessage(header + "\n\n".join(_render(p) for p in postings))]
 
 
-def _label(batch: BatchInput, postings: list[PostingForLLM]) -> dict[str, PostingLabel]:
+def _label(batch: BatchInput, postings: list[PostingForLLM], models: list[str]) -> dict[str, PostingLabel]:
     """One structured call; returns labels for known pids only (unknown pids dropped, first wins)."""
     res = call_structured(BatchLabels, build_messages(batch, postings), node="screen", role="fast")
+    models.append(res.model)
     wanted = {p.pid for p in postings}
     out: dict[str, PostingLabel] = {}
     for lab in res.value.labels:
@@ -141,15 +142,16 @@ def screen_batch(batch: BatchInput | dict) -> dict:
     labels: dict[str, PostingLabel] = {}
     reason = ""
     answered = False
+    models: list[str] = []
     try:
-        labels = _label(b, b.postings)
+        labels = _label(b, b.postings, models)
         answered = True
     except Exception as e:  # noqa: BLE001 - StructuredOutputFailed or provider error after the ladder
         reason = f"{type(e).__name__}: {str(e)[:200]}"
     missing = [p for p in b.postings if p.pid not in labels]
     if answered and missing:                       # partial answer (or truncation): retry the gaps once
         try:
-            labels.update(_label(b, missing))
+            labels.update(_label(b, missing, models))
         except Exception as e:  # noqa: BLE001
             reason = f"{type(e).__name__}: {str(e)[:200]}"
         missing = [p for p in b.postings if p.pid not in labels]
@@ -157,6 +159,8 @@ def screen_batch(batch: BatchInput | dict) -> dict:
     results = {b.id_map[pid]: lab for pid, lab in labels.items()}
     screened = {sid: b.salary_sigs.get(sid, "") for sid in b.id_map.values()}
     out: dict[str, Any] = {"batch_results": results, "screened_ids": screened}
+    if models:
+        out["models_used"] = sorted(set(models))   # append reducer: safe under parallel Send writes
     if missing:
         out["batch_errors"] = [BatchError(
             batch_id=b.batch_id, posting_ids=[b.id_map[p.pid] for p in missing],

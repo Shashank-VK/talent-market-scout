@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     scout_model_reasoning: str = "muse-spark-1.3"
     scout_model_fast: str = "muse-ember-1.1"
     scout_fallback_provider: Provider | None = None
+    scout_model_fallback: str | None = None   # same-provider fallback for both roles (e.g. muse-ember-1.1)
     scout_meta_base_url: str = "https://api.meta.ai/v1"
     model_api_key: SecretStr | None = None
     anthropic_api_key: SecretStr | None = None

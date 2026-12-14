@@ -122,6 +122,8 @@ def _pick(role: Role, fallback: bool, settings: Settings) -> tuple[str, str]:
     if fb and fb != provider and settings.key_for(fb) is not None:
         r, f = DEFAULT_MODELS[fb]
         return fb, r if role == "reasoning" else f
+    if settings.scout_model_fallback:            # one named fallback model for both roles
+        return provider, settings.scout_model_fallback
     # same provider: each model is the other's fallback
     return provider, fast if role == "reasoning" else reasoning
 

@@ -1,0 +1,725 @@
+# Country / location configuration for intake and assess_request (PRD §4.2 N1/N2, §4.4).
+# Read with scout.config.countries(). Keys are matched after lower-casing, accent folding
+# and whitespace collapsing, so "Zürich" and "zurich" are the same key.
+#
+# Tables:
+#   [countries]        the 19 supported job-source markets (code -> name)
+#   [aliases]          city -> supported country code (R-C1 resolution, "alias")
+#   [parent_region]    city -> region containing it (broaden_search level 2)
+#   [regions.<code>]   region-only names per country (R-L1); country names included
+#   [qualifiers]       short tokens only trusted after a comma ("Austin, TX")
+#   [region_examples]  example cities offered in the R-L1 question
+#   [collisions.<key>] ambiguous cities (R-L2); candidates are filtered to supported codes
+#   [unsupported.<code>] places the job source does not cover (R-C1, nearest markets)
+#   [umbrella]         umbrella titles (R-T1) -> options offered in the question
+#   [currencies]       ISO 4217 codes accepted as requested_currency
+
+[countries]
+gb = "United Kingdom"
+us = "United States"
+at = "Austria"
+au = "Australia"
+be = "Belgium"
+br = "Brazil"
+ca = "Canada"
+ch = "Switzerland"
+de = "Germany"
+es = "Spain"
+fr = "France"
+in = "India"
+it = "Italy"
+mx = "Mexico"
+nl = "Netherlands"
+nz = "New Zealand"
+pl = "Poland"
+sg = "Singapore"
+za = "South Africa"
+
+[aliases]
+# India
+bangalore = "in"
+bengaluru = "in"
+hubballi = "in"
+hubli = "in"
+"hubli-dharwad" = "in"
+dharwad = "in"
+mysore = "in"
+mysuru = "in"
+mangalore = "in"
+mangaluru = "in"
+mumbai = "in"
+bombay = "in"
+"navi mumbai" = "in"
+thane = "in"
+pune = "in"
+nagpur = "in"
+delhi = "in"
+"new delhi" = "in"
+ncr = "in"
+"delhi ncr" = "in"
+gurgaon = "in"
+gurugram = "in"
+noida = "in"
+chennai = "in"
+madras = "in"
+coimbatore = "in"
+kolkata = "in"
+calcutta = "in"
+ahmedabad = "in"
+jaipur = "in"
+kochi = "in"
+cochin = "in"
+trivandrum = "in"
+thiruvananthapuram = "in"
+indore = "in"
+chandigarh = "in"
+lucknow = "in"
+visakhapatnam = "in"
+bhubaneswar = "in"
+secunderabad = "in"
+# United States
+"new york" = "us"
+"new york city" = "us"
+nyc = "us"
+manhattan = "us"
+brooklyn = "us"
+"san francisco" = "us"
+"bay area" = "us"
+"sf bay area" = "us"
+"silicon valley" = "us"
+"los angeles" = "us"
+seattle = "us"
+austin = "us"
+houston = "us"
+dallas = "us"
+"san antonio" = "us"
+chicago = "us"
+boston = "us"
+atlanta = "us"
+denver = "us"
+miami = "us"
+phoenix = "us"
+"san diego" = "us"
+"washington dc" = "us"
+"washington d.c." = "us"
+"washington, d.c." = "us"
+philadelphia = "us"
+detroit = "us"
+minneapolis = "us"
+raleigh = "us"
+"salt lake city" = "us"
+nashville = "us"
+charlotte = "us"
+pittsburgh = "us"
+"palo alto" = "us"
+"mountain view" = "us"
+# United Kingdom
+manchester = "gb"
+leeds = "gb"
+glasgow = "gb"
+edinburgh = "gb"
+bristol = "gb"
+liverpool = "gb"
+sheffield = "gb"
+nottingham = "gb"
+cardiff = "gb"
+belfast = "gb"
+oxford = "gb"
+reading = "gb"
+"milton keynes" = "gb"
+southampton = "gb"
+leicester = "gb"
+coventry = "gb"
+brighton = "gb"
+aberdeen = "gb"
+"greater london" = "gb"
+# Netherlands / Belgium
+amsterdam = "nl"
+rotterdam = "nl"
+"the hague" = "nl"
+"den haag" = "nl"
+utrecht = "nl"
+eindhoven = "nl"
+brussels = "be"
+bruxelles = "be"
+antwerp = "be"
+ghent = "be"
+gent = "be"
+liege = "be"
+# Germany / Austria / Switzerland
+berlin = "de"
+munich = "de"
+munchen = "de"
+hamburg = "de"
+frankfurt = "de"
+cologne = "de"
+koln = "de"
+stuttgart = "de"
+dusseldorf = "de"
+leipzig = "de"
+vienna = "at"
+wien = "at"
+graz = "at"
+salzburg = "at"
+linz = "at"
+zurich = "ch"
+geneva = "ch"
+geneve = "ch"
+basel = "ch"
+bern = "ch"
+lausanne = "ch"
+# France / Spain / Italy
+lyon = "fr"
+marseille = "fr"
+toulouse = "fr"
+lille = "fr"
+nantes = "fr"
+bordeaux = "fr"
+madrid = "es"
+barcelona = "es"
+seville = "es"
+sevilla = "es"
+bilbao = "es"
+malaga = "es"
+rome = "it"
+roma = "it"
+milan = "it"
+milano = "it"
+turin = "it"
+torino = "it"
+naples = "it"
+florence = "it"
+bologna = "it"
+# Poland
+warsaw = "pl"
+warszawa = "pl"
+krakow = "pl"
+wroclaw = "pl"
+gdansk = "pl"
+poznan = "pl"
+# Canada / Australia / New Zealand
+toronto = "ca"
+montreal = "ca"
+ottawa = "ca"
+calgary = "ca"
+edmonton = "ca"
+winnipeg = "ca"
+sydney = "au"
+brisbane = "au"
+adelaide = "au"
+canberra = "au"
+auckland = "nz"
+wellington = "nz"
+christchurch = "nz"
+# Singapore / South Africa / Brazil / Mexico
+singapore = "sg"
+johannesburg = "za"
+"cape town" = "za"
+durban = "za"
+pretoria = "za"
+"sao paulo" = "br"
+"rio de janeiro" = "br"
+brasilia = "br"
+"belo horizonte" = "br"
+"mexico city" = "mx"
+"ciudad de mexico" = "mx"
+cdmx = "mx"
+guadalajara = "mx"
+monterrey = "mx"
+
+[parent_region]
+bangalore = "Karnataka"
+bengaluru = "Karnataka"
+hubballi = "Karnataka"
+hubli = "Karnataka"
+"hubli-dharwad" = "Karnataka"
+dharwad = "Karnataka"
+mysore = "Karnataka"
+mysuru = "Karnataka"
+mangalore = "Karnataka"
+mangaluru = "Karnataka"
+mumbai = "Maharashtra"
+bombay = "Maharashtra"
+"navi mumbai" = "Maharashtra"
+thane = "Maharashtra"
+pune = "Maharashtra"
+nagpur = "Maharashtra"
+delhi = "Delhi"
+"new delhi" = "Delhi"
+gurgaon = "Haryana"
+gurugram = "Haryana"
+noida = "Uttar Pradesh"
+lucknow = "Uttar Pradesh"
+chennai = "Tamil Nadu"
+madras = "Tamil Nadu"
+coimbatore = "Tamil Nadu"
+kolkata = "West Bengal"
+calcutta = "West Bengal"
+ahmedabad = "Gujarat"
+jaipur = "Rajasthan"
+kochi = "Kerala"
+cochin = "Kerala"
+trivandrum = "Kerala"
+thiruvananthapuram = "Kerala"
+indore = "Madhya Pradesh"
+secunderabad = "Telangana"
+visakhapatnam = "Andhra Pradesh"
+bhubaneswar = "Odisha"
+"new york" = "New York"
+"new york city" = "New York"
+nyc = "New York"
+manhattan = "New York"
+brooklyn = "New York"
+"san francisco" = "California"
+"bay area" = "California"
+"silicon valley" = "California"
+"los angeles" = "California"
+"san diego" = "California"
+"palo alto" = "California"
+"mountain view" = "California"
+seattle = "Washington"
+austin = "Texas"
+houston = "Texas"
+dallas = "Texas"
+"san antonio" = "Texas"
+chicago = "Illinois"
+boston = "Massachusetts"
+atlanta = "Georgia"
+denver = "Colorado"
+miami = "Florida"
+phoenix = "Arizona"
+philadelphia = "Pennsylvania"
+pittsburgh = "Pennsylvania"
+detroit = "Michigan"
+minneapolis = "Minnesota"
+raleigh = "North Carolina"
+charlotte = "North Carolina"
+nashville = "Tennessee"
+"salt lake city" = "Utah"
+manchester = "North West England"
+liverpool = "North West England"
+leeds = "Yorkshire and the Humber"
+sheffield = "Yorkshire and the Humber"
+bristol = "South West England"
+nottingham = "East Midlands"
+leicester = "East Midlands"
+coventry = "West Midlands"
+oxford = "South East England"
+reading = "South East England"
+"milton keynes" = "South East England"
+southampton = "South East England"
+brighton = "South East England"
+glasgow = "Scotland"
+edinburgh = "Scotland"
+aberdeen = "Scotland"
+cardiff = "Wales"
+belfast = "Northern Ireland"
+"greater london" = "Greater London"
+amsterdam = "North Holland"
+rotterdam = "South Holland"
+"the hague" = "South Holland"
+utrecht = "Utrecht"
+eindhoven = "North Brabant"
+munich = "Bavaria"
+munchen = "Bavaria"
+frankfurt = "Hesse"
+cologne = "North Rhine-Westphalia"
+koln = "North Rhine-Westphalia"
+dusseldorf = "North Rhine-Westphalia"
+stuttgart = "Baden-Wurttemberg"
+barcelona = "Catalonia"
+seville = "Andalusia"
+malaga = "Andalusia"
+milan = "Lombardy"
+milano = "Lombardy"
+turin = "Piedmont"
+toronto = "Ontario"
+ottawa = "Ontario"
+montreal = "Quebec"
+calgary = "Alberta"
+edmonton = "Alberta"
+sydney = "New South Wales"
+brisbane = "Queensland"
+adelaide = "South Australia"
+"sao paulo" = "Sao Paulo"
+"rio de janeiro" = "Rio de Janeiro"
+guadalajara = "Jalisco"
+monterrey = "Nuevo Leon"
+johannesburg = "Gauteng"
+pretoria = "Gauteng"
+"cape town" = "Western Cape"
+durban = "KwaZulu-Natal"
+
+[regions]
+us = ["us", "usa", "u.s.", "u.s.a.", "united states", "united states of america", "america",
+  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware",
+  "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky",
+  "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi",
+  "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico",
+  "new york state", "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania",
+  "rhode island", "south carolina", "south dakota", "tennessee", "texas", "utah", "vermont",
+  "virginia", "washington state", "west virginia", "wisconsin", "wyoming"]
+in = ["india", "bharat", "karnataka", "maharashtra", "tamil nadu", "telangana", "andhra pradesh",
+  "kerala", "gujarat", "rajasthan", "uttar pradesh", "west bengal", "haryana", "punjab",
+  "madhya pradesh", "odisha", "bihar", "goa", "assam", "jharkhand", "chhattisgarh", "uttarakhand",
+  "himachal pradesh"]
+gb = ["uk", "u.k.", "united kingdom", "great britain", "britain", "england", "scotland", "wales",
+  "northern ireland", "north west england", "north east england", "south east england",
+  "south west england", "east of england", "east midlands", "west midlands",
+  "yorkshire", "yorkshire and the humber"]
+ca = ["canada", "ontario", "quebec", "british columbia", "alberta", "manitoba", "saskatchewan",
+  "nova scotia", "new brunswick"]
+au = ["australia", "new south wales", "nsw", "queensland", "western australia", "south australia",
+  "tasmania"]
+de = ["germany", "deutschland", "bavaria", "bayern", "hesse", "hessen", "baden-wurttemberg",
+  "north rhine-westphalia", "nrw", "saxony", "lower saxony"]
+nl = ["netherlands", "the netherlands", "holland", "north holland", "south holland", "north brabant"]
+be = ["belgium", "flanders", "wallonia"]
+fr = ["france", "ile-de-france", "provence", "occitanie"]
+es = ["spain", "espana", "catalonia", "cataluna", "andalusia", "madrid region"]
+it = ["italy", "italia", "lombardy", "lombardia", "piedmont", "lazio", "tuscany"]
+at = ["austria", "osterreich"]
+ch = ["switzerland", "schweiz", "suisse"]
+pl = ["poland", "polska", "masovia"]
+nz = ["new zealand", "aotearoa"]
+sg = []
+za = ["south africa", "gauteng", "western cape", "kwazulu-natal"]
+br = ["brazil", "brasil"]
+mx = ["mexico", "jalisco", "nuevo leon"]
+
+[qualifiers]
+# Trusted only as a comma-separated qualifier ("Austin, TX"), never as the whole location.
+tx = "us"
+ny = "us"
+ma = "us"
+wa = "us"
+nj = "us"
+il = "us"
+ga = "us"
+nc = "us"
+co = "us"
+az = "us"
+pa = "us"
+fl = "us"
+mi = "us"
+oh = "us"
+va = "us"
+mn = "us"
+dc = "us"
+ka = "in"
+mh = "in"
+tn = "in"
+ts = "in"
+on = "ca"
+qc = "ca"
+bc = "ca"
+ab = "ca"
+vic = "au"
+qld = "au"
+gb = "gb"
+nl = "nl"
+
+[region_examples]
+texas = ["Austin", "Houston", "Dallas"]
+california = ["San Francisco", "Los Angeles", "San Diego"]
+"new york state" = ["New York City", "Buffalo", "Albany"]
+washington = ["Seattle", "Bellevue", "Redmond"]
+"washington state" = ["Seattle", "Bellevue", "Redmond"]
+florida = ["Miami", "Orlando", "Tampa"]
+massachusetts = ["Boston", "Cambridge", "Worcester"]
+illinois = ["Chicago", "Naperville", "Springfield"]
+karnataka = ["Bengaluru", "Mysuru", "Hubballi"]
+maharashtra = ["Mumbai", "Pune", "Nagpur"]
+"tamil nadu" = ["Chennai", "Coimbatore", "Madurai"]
+telangana = ["Hyderabad", "Warangal"]
+us = ["New York", "San Francisco", "Austin"]
+usa = ["New York", "San Francisco", "Austin"]
+"united states" = ["New York", "San Francisco", "Austin"]
+india = ["Bengaluru", "Mumbai", "Delhi"]
+uk = ["London", "Manchester", "Edinburgh"]
+"united kingdom" = ["London", "Manchester", "Edinburgh"]
+england = ["London", "Manchester", "Bristol"]
+scotland = ["Edinburgh", "Glasgow", "Aberdeen"]
+germany = ["Berlin", "Munich", "Hamburg"]
+canada = ["Toronto", "Vancouver", "Montreal"]
+ontario = ["Toronto", "Ottawa", "Waterloo"]
+australia = ["Sydney", "Melbourne", "Brisbane"]
+netherlands = ["Amsterdam", "Rotterdam", "Eindhoven"]
+
+# ---- Ambiguous cities (R-L2) ------------------------------------------------------------
+# candidates: label shown to the user, country (any ISO code; unsupported ones are filtered
+# out), region (parent region), keys (qualifiers that pick this candidate).
+# dominant: a candidate taken without asking (with an assumption line) when nothing pins it.
+
+[collisions.cambridge]
+candidates = [
+  { label = "Cambridge, United Kingdom", country = "gb", region = "East of England", keys = ["uk", "england", "united kingdom", "cambridgeshire"] },
+  { label = "Cambridge, Massachusetts, United States", country = "us", region = "Massachusetts", keys = ["ma", "massachusetts", "us", "usa", "boston"] },
+]
+
+[collisions.hyderabad]
+candidates = [
+  { label = "Hyderabad, India", country = "in", region = "Telangana", keys = ["india", "telangana", "ts"] },
+  { label = "Hyderabad, Pakistan", country = "pk", region = "Sindh", keys = ["pakistan", "sindh"] },
+]
+
+[collisions.birmingham]
+candidates = [
+  { label = "Birmingham, United Kingdom", country = "gb", region = "West Midlands", keys = ["uk", "england", "united kingdom", "west midlands"] },
+  { label = "Birmingham, Alabama, United States", country = "us", region = "Alabama", keys = ["al", "alabama", "us", "usa"] },
+]
+
+[collisions.portland]
+candidates = [
+  { label = "Portland, Oregon, United States", country = "us", region = "Oregon", keys = ["or", "oregon"] },
+  { label = "Portland, Maine, United States", country = "us", region = "Maine", keys = ["me", "maine"] },
+]
+
+[collisions.london]
+dominant = "gb"
+candidates = [
+  { label = "London, United Kingdom", country = "gb", region = "Greater London", keys = ["uk", "england", "united kingdom"] },
+  { label = "London, Ontario, Canada", country = "ca", region = "Ontario", keys = ["on", "ontario", "canada"] },
+]
+
+[collisions.paris]
+dominant = "fr"
+candidates = [
+  { label = "Paris, France", country = "fr", region = "Ile-de-France", keys = ["france", "ile-de-france"] },
+  { label = "Paris, Texas, United States", country = "us", region = "Texas", keys = ["tx", "texas", "us", "usa"] },
+]
+
+[collisions.melbourne]
+dominant = "au"
+candidates = [
+  { label = "Melbourne, Australia", country = "au", region = "Victoria", keys = ["australia", "vic", "victoria"] },
+  { label = "Melbourne, Florida, United States", country = "us", region = "Florida", keys = ["fl", "florida", "us", "usa"] },
+]
+
+[collisions.perth]
+dominant = "au"
+candidates = [
+  { label = "Perth, Australia", country = "au", region = "Western Australia", keys = ["australia", "wa", "western australia"] },
+  { label = "Perth, Scotland, United Kingdom", country = "gb", region = "Scotland", keys = ["scotland", "uk", "united kingdom"] },
+]
+
+[collisions.vancouver]
+dominant = "ca"
+candidates = [
+  { label = "Vancouver, British Columbia, Canada", country = "ca", region = "British Columbia", keys = ["bc", "british columbia", "canada"] },
+  { label = "Vancouver, Washington, United States", country = "us", region = "Washington", keys = ["wa", "washington", "us", "usa"] },
+]
+
+[collisions.newcastle]
+dominant = "gb"
+candidates = [
+  { label = "Newcastle upon Tyne, United Kingdom", country = "gb", region = "North East England", keys = ["uk", "england", "upon tyne", "united kingdom"] },
+  { label = "Newcastle, New South Wales, Australia", country = "au", region = "New South Wales", keys = ["nsw", "new south wales", "australia"] },
+]
+
+[collisions.hamilton]
+candidates = [
+  { label = "Hamilton, Ontario, Canada", country = "ca", region = "Ontario", keys = ["on", "ontario", "canada"] },
+  { label = "Hamilton, New Zealand", country = "nz", region = "Waikato", keys = ["new zealand", "nz", "waikato"] },
+  { label = "Hamilton, Scotland, United Kingdom", country = "gb", region = "Scotland", keys = ["scotland", "uk"] },
+]
+
+[collisions.kingston]
+candidates = [
+  { label = "Kingston, Ontario, Canada", country = "ca", region = "Ontario", keys = ["on", "ontario", "canada"] },
+  { label = "Kingston upon Thames, United Kingdom", country = "gb", region = "Greater London", keys = ["uk", "upon thames", "london"] },
+  { label = "Kingston, Jamaica", country = "jm", region = "Kingston", keys = ["jamaica"] },
+]
+
+[collisions.richmond]
+candidates = [
+  { label = "Richmond, Virginia, United States", country = "us", region = "Virginia", keys = ["va", "virginia", "us", "usa"] },
+  { label = "Richmond, British Columbia, Canada", country = "ca", region = "British Columbia", keys = ["bc", "british columbia", "canada"] },
+]
+
+[collisions.washington]
+candidates = [
+  { label = "Washington, D.C., United States", country = "us", region = "District of Columbia", keys = ["dc", "d.c."] },
+  { label = "Washington State, United States", country = "us", region = "Washington", keys = ["state", "wa"] },
+]
+
+[collisions."san jose"]
+candidates = [
+  { label = "San Jose, California, United States", country = "us", region = "California", keys = ["ca", "california", "us", "usa"] },
+  { label = "San Jose, Costa Rica", country = "cr", region = "San Jose", keys = ["costa rica"] },
+]
+
+[collisions.valencia]
+candidates = [
+  { label = "Valencia, Spain", country = "es", region = "Valencian Community", keys = ["spain", "espana"] },
+  { label = "Valencia, Venezuela", country = "ve", region = "Carabobo", keys = ["venezuela"] },
+]
+
+[collisions.cordoba]
+candidates = [
+  { label = "Cordoba, Spain", country = "es", region = "Andalusia", keys = ["spain", "espana"] },
+  { label = "Cordoba, Argentina", country = "ar", region = "Cordoba", keys = ["argentina"] },
+]
+
+[collisions.toledo]
+candidates = [
+  { label = "Toledo, Ohio, United States", country = "us", region = "Ohio", keys = ["oh", "ohio", "us", "usa"] },
+  { label = "Toledo, Spain", country = "es", region = "Castilla-La Mancha", keys = ["spain", "espana"] },
+]
+
+# ---- Markets the job source does not cover (R-C1) ----------------------------------------
+
+[unsupported.ae]
+name = "the United Arab Emirates"
+names = ["uae", "u.a.e.", "united arab emirates", "dubai", "abu dhabi", "sharjah"]
+nearest = ["gb", "in", "sg"]
+
+[unsupported.pk]
+name = "Pakistan"
+names = ["pakistan", "karachi", "lahore", "islamabad", "rawalpindi"]
+nearest = ["in", "gb", "sg"]
+
+[unsupported.ie]
+name = "Ireland"
+names = ["ireland", "republic of ireland", "dublin", "cork", "galway"]
+nearest = ["gb", "nl", "de"]
+
+[unsupported.pt]
+name = "Portugal"
+names = ["portugal", "lisbon", "lisboa", "porto"]
+nearest = ["es", "fr", "gb"]
+
+[unsupported.se]
+name = "Sweden"
+names = ["sweden", "stockholm", "gothenburg", "malmo"]
+nearest = ["de", "nl", "pl"]
+
+[unsupported.jp]
+name = "Japan"
+names = ["japan", "tokyo", "osaka", "kyoto"]
+nearest = ["sg", "au", "in"]
+
+[unsupported.cn]
+name = "China"
+names = ["china", "beijing", "shanghai", "shenzhen", "guangzhou"]
+nearest = ["sg", "in", "au"]
+
+[unsupported.sa]
+name = "Saudi Arabia"
+names = ["saudi arabia", "ksa", "riyadh", "jeddah"]
+nearest = ["gb", "in", "sg"]
+
+[unsupported.ng]
+name = "Nigeria"
+names = ["nigeria", "lagos", "abuja"]
+nearest = ["za", "gb", "in"]
+
+[unsupported.ke]
+name = "Kenya"
+names = ["kenya", "nairobi"]
+nearest = ["za", "gb", "in"]
+
+[unsupported.ph]
+name = "the Philippines"
+names = ["philippines", "manila", "cebu"]
+nearest = ["sg", "au", "in"]
+
+[unsupported.my]
+name = "Malaysia"
+names = ["malaysia", "kuala lumpur", "penang"]
+nearest = ["sg", "in", "au"]
+
+[unsupported.id]
+name = "Indonesia"
+names = ["indonesia", "jakarta", "bali"]
+nearest = ["sg", "au", "in"]
+
+[unsupported.ar]
+name = "Argentina"
+names = ["argentina", "buenos aires"]
+nearest = ["br", "mx", "es"]
+
+[unsupported.cl]
+name = "Chile"
+names = ["chile", "santiago"]
+nearest = ["br", "mx", "es"]
+
+[unsupported.eg]
+name = "Egypt"
+names = ["egypt", "cairo"]
+nearest = ["gb", "za", "in"]
+
+[unsupported.il]
+name = "Israel"
+names = ["israel", "tel aviv"]
+nearest = ["gb", "de", "nl"]
+
+[unsupported.dk]
+name = "Denmark"
+names = ["denmark", "copenhagen"]
+nearest = ["de", "nl", "pl"]
+
+[unsupported.no]
+name = "Norway"
+names = ["norway", "oslo"]
+nearest = ["de", "nl", "gb"]
+
+[unsupported.fi]
+name = "Finland"
+names = ["finland", "helsinki"]
+nearest = ["de", "pl", "nl"]
+
+[unsupported.kr]
+name = "South Korea"
+names = ["south korea", "korea", "seoul"]
+nearest = ["sg", "au", "in"]
+
+[unsupported.lk]
+name = "Sri Lanka"
+names = ["sri lanka", "colombo"]
+nearest = ["in", "sg", "au"]
+
+[unsupported.bd]
+name = "Bangladesh"
+names = ["bangladesh", "dhaka"]
+nearest = ["in", "sg", "gb"]
+
+# ---- Umbrella titles (R-T1) ------------------------------------------------------------
+# title (singular, lower case) -> options offered in the clarifying question (max 6).
+
+[umbrella]
+engineer = ["Software", "Civil", "Mechanical", "Electrical", "Data", "Other"]
+manager = ["Product", "Project", "Engineering", "Sales", "Operations", "Other"]
+analyst = ["Data", "Business", "Financial", "Security", "Other"]
+consultant = ["Management", "IT / Technology", "Sales", "HR", "Other"]
+developer = ["Backend", "Frontend", "Full-stack", "Mobile", "Other"]
+designer = ["UX / UI", "Product", "Graphic", "Interior", "Other"]
+associate = ["Sales", "Research", "Operations", "Legal", "Other"]
+specialist = ["IT support", "Marketing", "HR", "Sales", "Other"]
+architect = ["Software", "Solutions", "Cloud", "Buildings (architecture)", "Other"]
+scientist = ["Data", "Research", "Clinical", "Other"]
+technician = ["IT", "Lab", "Maintenance", "Other"]
+administrator = ["Systems", "Database", "Office", "Other"]
+coordinator = ["Project", "Marketing", "HR", "Logistics", "Other"]
+executive = ["Sales", "Account", "Marketing", "Other"]
+officer = ["Compliance", "Finance", "Operations", "Other"]
+lead = ["Engineering", "Product", "Sales", "Other"]
+operator = ["Machine", "Computer", "Call centre", "Other"]
+writer = ["Technical", "Content", "Copy", "Other"]
+tester = ["Software QA", "Hardware", "Other"]
+programmer = ["Backend", "Frontend", "Embedded", "Other"]
+
+# ---- ISO 4217 currency codes accepted as requested_currency ----------------------------
+[currencies]
+iso = ["AED", "AFN", "ALL", "AMD", "ANG", "AOA", "ARS", "AUD", "AWG", "AZN", "BAM", "BBD", "BDT",
+  "BGN", "BHD", "BIF", "BMD", "BND", "BOB", "BRL", "BSD", "BTN", "BWP", "BYN", "BZD", "CAD", "CDF",
+  "CHF", "CLP", "CNY", "COP", "CRC", "CUP", "CVE", "CZK", "DJF", "DKK", "DOP", "DZD", "EGP", "ERN",
+  "ETB", "EUR", "FJD", "FKP", "GBP", "GEL", "GHS", "GIP", "GMD", "GNF", "GTQ", "GYD", "HKD", "HNL",
+  "HTG", "HUF", "IDR", "ILS", "INR", "IQD", "IRR", "ISK", "JMD", "JOD", "JPY", "KES", "KGS", "KHR",
+  "KMF", "KPW", "KRW", "KWD", "KYD", "KZT", "LAK", "LBP", "LKR", "LRD", "LSL", "LYD", "MAD", "MDL",
+  "MGA", "MKD", "MMK", "MNT", "MOP", "MRU", "MUR", "MVR", "MWK", "MXN", "MYR", "MZN", "NAD", "NGN",
+  "NIO", "NOK", "NPR", "NZD", "OMR", "PAB", "PEN", "PGK", "PHP", "PKR", "PLN", "PYG", "QAR", "RON",
+  "RSD", "RUB", "RWF", "SAR", "SBD", "SCR", "SDG", "SEK", "SGD", "SHP", "SLE", "SOS", "SRD", "SSP",
+  "STN", "SVC", "SYP", "SZL", "THB", "TJS", "TMT", "TND", "TOP", "TRY", "TTD", "TWD", "TZS", "UAH",
+  "UGX", "USD", "UYU", "UZS", "VES", "VND", "VUV", "WST", "XAF", "XCD", "XOF", "XPF", "YER", "ZAR",
+  "ZMW", "ZWL"]

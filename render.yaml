@@ -13,6 +13,19 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+      # Model and job source (not secret)
+      - key: SCOUT_LLM_PROVIDER
+        value: meta
+      - key: SCOUT_MODEL_REASONING
+        value: muse-spark-1.3-contributor
+      - key: SCOUT_MODEL_FAST
+        value: muse-ember-1.1
+      - key: SCOUT_META_BASE_URL
+        value: https://api.meta.ai/v1
+      - key: SCOUT_JOB_SOURCE
+        value: jsearch
+      - key: JSEARCH_HOST
+        value: jsearch.p.rapidapi.com
       # Hosted protections (see src/scout/web/guard.py)
       - key: SCOUT_PUBLIC
         value: "1"

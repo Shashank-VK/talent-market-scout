@@ -1,0 +1,33 @@
+# Render Blueprint for the hosted demo (https://render.com/docs/blueprint-spec).
+# Secrets are declared with `sync: false`: Render asks for each value when the Blueprint is created
+# and stores it encrypted. No secret is ever written in this file or in the repo.
+services:
+  - type: web
+    name: talent-market-scout
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install uv && uv sync --frozen --no-dev
+    startCommand: uv run --no-sync scout web --host 0.0.0.0 --port $PORT --proxied
+    healthCheckPath: /api/config
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # Hosted protections (see src/scout/web/guard.py)
+      - key: SCOUT_PUBLIC
+        value: "1"
+      - key: SCOUT_SESSION_SECRET
+        generateValue: true
+      - key: SCOUT_RUNS_PER_HOUR
+        value: "3"
+      - key: SCOUT_RUNS_PER_DAY
+        value: "20"
+      - key: SCOUT_MAX_RUNNING
+        value: "2"
+      # Secrets: entered in the Render dashboard, never committed
+      - key: SCOUT_ACCESS_CODE
+        sync: false
+      - key: MODEL_API_KEY
+        sync: false
+      - key: RAPIDAPI_KEY
+        sync: false

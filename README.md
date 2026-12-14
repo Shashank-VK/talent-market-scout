@@ -10,6 +10,7 @@ Job data: JSearch (Google for Jobs) via RapidAPI.
 
 - [Quick start](#quick-start)
 - [Web UI](#web-ui)
+- [Hosted demo (Render)](#hosted-demo-render)
 - [How a run works](#how-a-run-works)
 - [The graph](#the-graph)
 - [State](#state)
@@ -81,7 +82,27 @@ Then open http://127.0.0.1:8000. It is FastAPI plus one plain HTML/JS page, with
 - **Questions inline.** When the graph pauses (clarifying questions, or the "widen the area?" question) the questions appear in the chat. Answers go back as `Command(resume=...)` on the same thread, exactly as in the CLI.
 - **The brief.** Rendered in the page, with downloads for the PDF report, JSON, Markdown, transcript and evidence CSV.
 - **Display currency.** The pay band can be shown in another currency. Rates come from a public endpoint that needs no key (open.er-api.com); only the three-letter currency code is sent, and rates are cached for 24 hours. This is display only: the brief and its files are never converted.
-- **Preferences.** Web runs use the user id `web` for stored preferences.
+- **Preferences.** Web runs use the user id `web` for stored preferences (one id per visitor when hosted).
+
+---
+
+## Hosted demo (Render)
+
+The same web UI can run publicly. [`render.yaml`](render.yaml) is a Render Blueprint: free web service, native Python runtime, `uv sync --frozen`, started with `scout web --host 0.0.0.0 --port $PORT --proxied`. Render serves it over HTTPS.
+
+**Secrets.** `MODEL_API_KEY`, `RAPIDAPI_KEY` and `SCOUT_ACCESS_CODE` are declared with `sync: false`, so Render asks for them when the Blueprint is created and keeps them encrypted. None of them are in the repo. Settings read environment variables first and `.env` only as a local fallback, so no code changes between local and hosted.
+
+**Protections** ([`src/scout/web/guard.py`](src/scout/web/guard.py)), all off locally and switched on by `SCOUT_PUBLIC=1` / `SCOUT_ACCESS_CODE`:
+
+| Risk on a public link | Protection |
+|---|---|
+| Anyone spends the job-search quota and the model credits | An access code is needed before any API call. The code is compared in constant time, guesses are limited (8 per 10 minutes per IP), and the cookie it gives is signed and tied to that browser. |
+| Someone with the code runs many searches | At most 3 new runs per visitor IP per hour, 20 per day in total, and 2 running at once. Cached queries cost nothing. |
+| Visitors see each other's research | Each browser gets a signed visitor id and sees only its own runs, plus the two sample briefs. Other visitors' runs and files return 404. |
+| Clickjacking, sniffing, leaking URLs | Content-Security-Policy (same origin only, no framing), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`, HSTS over HTTPS, `no-store` on API responses. Cookies are HttpOnly, SameSite=Lax, Secure over HTTPS. |
+| Internals exposed | API docs (`/docs`, `/openapi.json`) are off when hosted. Errors report only the exception type, never URLs or keys. |
+
+The page also tells visitors that requests go to an AI model, so they shouldn't enter personal details. On the free plan the service sleeps after 15 idle minutes and takes about a minute to wake, and files reset on restart (the samples ship with the repo).
 
 ---
 
@@ -378,7 +399,7 @@ The Bangalore pay band is directional only. 76 of 87 relevant postings stated no
 - **Display currency is approximate.** The web UI's currency conversion uses a public rate feed, refreshed at most daily. It is for display only and never appears in the brief or its files.
 - **Stop is not instant.** The web UI's Stop button takes effect after the current step; a model call already in flight finishes first.
 - **Web runs in progress are lost on restart.** Live web runs (including a run paused on a question) are held in memory. Finished runs reload from `outputs/`.
-- **Not built:** a deployed app, the optional plan-approval pause, and currency conversion inside the brief (pay in a foreign currency is excluded, not converted).
+- **Not built:** the optional plan-approval pause, and currency conversion inside the brief (pay in a foreign currency is excluded, not converted).
 
 ---
 

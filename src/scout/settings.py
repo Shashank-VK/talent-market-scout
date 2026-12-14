@@ -19,6 +19,7 @@ class Settings(BaseSettings):
         env_file=str(REPO_ROOT / ".env"),
         env_file_encoding="utf-8-sig",   # tolerate a BOM
         extra="ignore",
+        env_ignore_empty=True,           # a blank `KEY=` in .env means "use the default"
     )
 
     # LLM
@@ -44,6 +45,14 @@ class Settings(BaseSettings):
     scout_cache_dir: Path = Field(default=REPO_ROOT / ".cache")
     scout_output_dir: Path = Field(default=REPO_ROOT / "outputs")
     scout_cache_enabled: bool = True
+
+    # Public hosting (web UI). Off by default: the local UI behaves exactly as before.
+    scout_public: bool = False                    # private history per visitor, run limits, no API docs
+    scout_access_code: SecretStr | None = None    # when set, the web UI asks for it before anything else
+    scout_session_secret: SecretStr | None = None  # signs visitor cookies; random per process if unset
+    scout_runs_per_hour: int = 3                  # new runs per visitor (IP) per hour, public mode only
+    scout_runs_per_day: int = 20                  # new runs across all visitors per day, public mode only
+    scout_max_running: int = 2                    # runs going at once, public mode only
 
     def key_for(self, provider: str) -> SecretStr | None:
         return {

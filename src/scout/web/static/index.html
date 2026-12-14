@@ -322,6 +322,16 @@
     .ld-comet i { transform: rotate(var(--a)) translateY(-8px) !important; }
     .track.indet .fill { animation: rmpulse 2s ease-in-out infinite !important; left: 0; }
   }
+  /* access-code gate (hosted demo only) */
+  .gate { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px;
+    background: color-mix(in srgb, var(--bg) 55%, transparent); }
+  .gate form { width: min(420px, 100%); padding: 26px 24px 22px; border-radius: 18px; border: 1px solid var(--line);
+    box-shadow: 0 18px 50px rgba(20,20,19,.14); }
+  .gate h2 { margin: 0 0 6px; font-size: 21px; }
+  .gate p { margin: 0 0 16px; color: var(--muted); font-size: 15px; line-height: 1.45; }
+  .gate input { width: 100%; padding: 11px 13px; border-radius: 10px; border: 1px solid var(--line); background: var(--input);
+    color: var(--ink); font: inherit; font-size: 16px; margin-bottom: 12px; }
+  .gate .gerr { color: #b3261e; font-size: 14px; min-height: 18px; margin: -4px 0 8px; }
 </style>
 </head>
 <body>
@@ -361,6 +371,45 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
+
+/* ---------- hosted demo: access code + privacy note ---------- */
+const _fetch = window.fetch.bind(window);
+let gateShown = false;
+window.fetch = async (...args) => {
+  const r = await _fetch(...args);
+  if (r.status === 401 && !gateShown) {
+    const d = await r.clone().json().catch(() => ({}));
+    if (d.detail === "access_code_required") showGate();
+  }
+  return r;
+};
+function showGate() {
+  if (gateShown) return;
+  gateShown = true;
+  const g = document.createElement("div");
+  g.className = "gate";
+  g.innerHTML = `<form class="glass" autocomplete="off">
+      <h2>Enter the access code</h2>
+      <p>This demo runs live searches on a limited budget, so it needs the code from the submission.</p>
+      <label for="gcode" class="sr">Access code</label>
+      <input id="gcode" type="password" maxlength="200" required autofocus>
+      <div class="gerr" id="gerr" role="alert"></div>
+      <button class="btn primary" type="submit">Continue</button></form>`;
+  document.body.appendChild(g);
+  g.querySelector("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const code = $("gcode").value;
+    const r = await _fetch("/api/auth", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({code})});
+    if (r.ok) { location.reload(); return; }
+    const d = await r.json().catch(() => ({}));
+    $("gerr").textContent = typeof d.detail === "string" ? d.detail : "That didn't work. Please try again.";
+  };
+}
+_fetch("/api/config").then(r => r.json()).then(c => {
+  if (c.needs_code) showGate();
+  if (c.public) document.querySelectorAll(".fine").forEach(el => el.insertAdjacentHTML("beforeend",
+    " Requests go to an AI model, so please don't enter personal details."));
+}).catch(() => {});
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 

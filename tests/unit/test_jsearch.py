@@ -306,7 +306,10 @@ def test_status_not_ok_malformed_no_retry(ft):
 
 
 def test_missing_key_auth_failed_without_http(ft, monkeypatch):
-    monkeypatch.setenv("RAPIDAPI_KEY", "")
+    from scout.settings import Settings
+
+    monkeypatch.delenv("RAPIDAPI_KEY", raising=False)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)   # ignore any real key in .env
     get_settings.cache_clear()
     with respx.mock(assert_all_called=False) as m:
         route = m.get(URL)

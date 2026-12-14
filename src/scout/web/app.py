@@ -20,18 +20,21 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from scout.constants import MAX_ANSWER_CHARS, MAX_CLARIFY
 from scout.progress import format_event
 from scout.schemas import ClarificationInterrupt, ClarificationResume, MarketBrief
+from scout.web.guard import Guard, client_ip, install
 
 STATIC = Path(__file__).parent / "static"
 FILE_NAMES = {"pdf": "brief.pdf", "json": "brief.json", "md": "brief.md", "transcript": "transcript.md",
               "evidence": "evidence.csv"}
 STEPS_FILE = "steps.json"
+OWNER_FILE = "owner.txt"          # public mode: which visitor a saved run belongs to
+SAMPLE_PREFIX = "sample-"
 STOP_TEXT = {
     "cancelled": "Run cancelled at your request.",
     "stopped_not_a_job": "This doesn't look like a hiring request.",
@@ -68,6 +71,10 @@ class StartBody(BaseModel):
     request: str = Field(min_length=1, max_length=500)
 
 
+class AuthBody(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+
+
 class ResumeBody(BaseModel):
     nonce: str
     action: Literal["answer", "skip", "cancel"] = "answer"
@@ -75,8 +82,9 @@ class ResumeBody(BaseModel):
 
 
 class Run:
-    def __init__(self, thread_id: str, request: str) -> None:
+    def __init__(self, thread_id: str, request: str, owner: str | None = None) -> None:
         self.id = thread_id
+        self.owner = owner
         self.request = request
         self.lines: list[str] = []
         self.state: Literal["running", "paused", "done", "error"] = "running"
@@ -216,14 +224,25 @@ def _title_for(brief: MarketBrief) -> str:
     return f"{brief.request.role} · {_tidy_place(loc)}" if loc else brief.request.role
 
 
-def _saved_runs() -> dict[str, dict[str, Any]]:
-    """Finished runs on disk (outputs/<thread_id>/brief.json): the sidebar history survives restarts."""
-    from scout.settings import get_settings
+def _saved_runs(*, samples: bool = False) -> dict[str, dict[str, Any]]:
+    """Finished runs on disk (outputs/<thread_id>/brief.json): the sidebar history survives restarts.
+
+    With `samples`, the committed sample runs (samples/<name>/) are listed too, as `sample-<name>`.
+    """
+    from scout.settings import REPO_ROOT, get_settings
 
     out: dict[str, dict[str, Any]] = {}
-    root = Path(get_settings().scout_output_dir)
-    if not root.is_dir():
-        return out
+    roots = [("", Path(get_settings().scout_output_dir))]
+    if samples:
+        roots.append((SAMPLE_PREFIX, REPO_ROOT / "samples"))
+    for prefix, root in roots:
+        if root.is_dir():
+            out.update(_scan(root, prefix))
+    return out
+
+
+def _scan(root: Path, prefix: str) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
     for d in root.iterdir():
         bj = d / "brief.json"
         if not bj.is_file():
@@ -240,7 +259,14 @@ def _saved_runs() -> dict[str, dict[str, Any]]:
             title = f"{req['role']} · {_tidy_place(loc)}" if loc else req.get("role")
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
-        out[d.name] = {"dir": d, "brief_path": bj, "request": request, "title": title, "mtime": bj.stat().st_mtime}
+        owner = None
+        try:
+            owner = (d / OWNER_FILE).read_text(encoding="utf-8").strip() or None
+        except OSError:
+            pass
+        title = f"Sample · {title}" if prefix and title else title
+        out[prefix + d.name] = {"dir": d, "brief_path": bj, "request": request, "title": title, "owner": owner,
+                                "sample": bool(prefix), "mtime": 0.0 if prefix else bj.stat().st_mtime}
     return out
 
 
@@ -265,21 +291,27 @@ def _load_saved(rid: str, info: dict[str, Any]) -> dict[str, Any] | None:
             "result": {"status": "completed", "brief": brief_view(brief), "files": files}}
 
 
-def _save_steps(paths: dict[str, str], lines: list[str]) -> None:
-    """Keep the step list next to the brief so a reopened chat shows how it was made."""
+def _save_steps(paths: dict[str, str], lines: list[str], owner: str | None = None) -> None:
+    """Keep the step list (and, in public mode, the owner) next to the brief for reopened chats."""
     j = paths.get("json")
     if not j:
         return
     try:
         (Path(j).parent / STEPS_FILE).write_text(json.dumps(lines, ensure_ascii=False, indent=0), encoding="utf-8")
+        if owner:
+            (Path(j).parent / OWNER_FILE).write_text(owner, encoding="utf-8")
     except OSError:
         pass
 
 
-def create_app(graph: Any = None) -> FastAPI:
+def create_app(graph: Any = None, guard: Guard | None = None) -> FastAPI:
     from scout.graph import build_graph, run_config
 
-    app = FastAPI(title="Talent Market Scout")
+    guard = guard or Guard.from_settings()
+    docs = {} if not guard.public else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    app = FastAPI(title="Talent Market Scout", **docs)
+    install(app, guard)
+    app.state.guard = guard
     if graph is None:
         from scout.store import default_store
 
@@ -329,7 +361,7 @@ def create_app(graph: Any = None) -> FastAPI:
                                    for k in (values.get("export_paths") or {}) if k in FILE_NAMES}
                 app.state.paths = getattr(app.state, "paths", {})
                 app.state.paths[run.id] = values.get("export_paths") or {}
-                _save_steps(values.get("export_paths") or {}, run.lines)
+                _save_steps(values.get("export_paths") or {}, run.lines, run.owner if guard.public else None)
                 run.title = _title_for(brief)
             elif status == "stopped_not_a_job" and values.get("assistant_reply"):
                 result["reply"] = str(values["assistant_reply"])
@@ -348,38 +380,83 @@ def create_app(graph: Any = None) -> FastAPI:
     def start(run: Run, payload: Any) -> None:
         threading.Thread(target=drive, args=(run, payload), daemon=True).start()
 
+    def me(request: Request) -> str | None:
+        return getattr(request.state, "visitor", None)
+
+    def saved_for(request: Request) -> dict[str, dict[str, Any]]:
+        """Saved runs this visitor may see: everything locally; own runs + samples in public mode."""
+        if not guard.public:
+            return _saved_runs()
+        vid = me(request)
+        return {k: v for k, v in _saved_runs(samples=True).items() if v["sample"] or (vid and v["owner"] == vid)}
+
+    def own_run(rid: str, request: Request) -> Run:
+        run = runs.get(rid)
+        if run is None or (guard.public and run.owner != me(request)):
+            raise HTTPException(404, "Unknown run.")
+        return run
+
+    @app.get("/api/config")
+    def config(request: Request) -> dict[str, Any]:
+        return {"public": guard.public, "needs_code": not guard.has_access(request)}
+
+    @app.post("/api/auth")
+    def auth(body: AuthBody, request: Request, response: Response) -> dict[str, str]:
+        if not guard.code:
+            return {"ok": "open"}
+        ip = client_ip(request)
+        if not guard.auth_tries.allowed(ip):
+            raise HTTPException(429, "Too many attempts. Please wait a few minutes.")
+        guard.auth_tries.add(ip)
+        if not guard.check_code(body.code):
+            raise HTTPException(401, "That code isn't right.")
+        guard.grant(request, response, me(request) or "")
+        return {"ok": "granted"}
+
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
     @app.post("/api/runs")
-    def create(body: StartBody) -> dict[str, str]:
+    def create(body: StartBody, request: Request) -> dict[str, str]:
         from scout.nodes.intake import validate_request
 
         try:
             text = validate_request(body.request)
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
+        ip = client_ip(request)
+        running = sum(1 for r in runs.values() if r.state == "running")
+        refusal = guard.run_refusal(ip, running)
+        if refusal:
+            raise HTTPException(429, refusal)
+        guard.count_run(ip)
         tid = str(uuid.uuid4())
-        run = runs[tid] = Run(tid, text)
-        start(run, {"user_request": text, "user_id": "web", "thread_id": tid})
+        vid = me(request)
+        run = runs[tid] = Run(tid, text, owner=vid)
+        user = f"web-{vid}" if guard.public and vid else "web"     # remembered preferences per visitor
+        start(run, {"user_request": text, "user_id": user, "thread_id": tid})
         return {"id": tid}
 
     @app.get("/api/history")
-    def history() -> list[dict[str, Any]]:
+    def history(request: Request) -> list[dict[str, Any]]:
         items: dict[str, dict[str, Any]] = {}
-        for rid, info in _saved_runs().items():
+        for rid, info in saved_for(request).items():
             items[rid] = {"id": rid, "title": info["title"] or info["request"] or rid[:8], "time": info["mtime"],
                           "state": "done"}
         for rid, run in runs.items():
+            if guard.public and run.owner != me(request):
+                continue
             items[rid] = {"id": rid, "title": run.title, "time": run.created, "state": run.state}
         return sorted(items.values(), key=lambda x: x["time"], reverse=True)
 
     @app.get("/api/runs/{rid}")
-    def status(rid: str, since: int = 0) -> dict[str, Any]:
+    def status(rid: str, request: Request, since: int = 0) -> dict[str, Any]:
         run = runs.get(rid)
+        if run is not None and guard.public and run.owner != me(request):
+            run = None
         if run is None:
-            info = _saved_runs().get(rid)
+            info = saved_for(request).get(rid)
             saved = _load_saved(rid, info) if info else None
             if saved is None:
                 raise HTTPException(404, "Unknown run.")
@@ -392,10 +469,8 @@ def create_app(graph: Any = None) -> FastAPI:
                     "max_pauses": MAX_CLARIFY, "max_answer_chars": MAX_ANSWER_CHARS, "result": run.result}
 
     @app.post("/api/runs/{rid}/stop")
-    def stop(rid: str) -> dict[str, str]:
-        run = runs.get(rid)
-        if run is None:
-            raise HTTPException(404, "Unknown run.")
+    def stop(rid: str, request: Request) -> dict[str, str]:
+        run = own_run(rid, request)
         with run.lock:
             if run.state == "paused":          # nothing is running: end it now
                 run.stop, run.interrupt = True, None
@@ -416,10 +491,8 @@ def create_app(graph: Any = None) -> FastAPI:
         return rates
 
     @app.post("/api/runs/{rid}/resume")
-    def resume(rid: str, body: ResumeBody) -> dict[str, str]:
-        run = runs.get(rid)
-        if run is None:
-            raise HTTPException(404, "Unknown run.")
+    def resume(rid: str, body: ResumeBody, request: Request) -> dict[str, str]:
+        run = own_run(rid, request)
         with run.lock:
             if run.state != "paused" or run.interrupt is None:
                 raise HTTPException(409, "This run is not waiting for answers.")
@@ -450,10 +523,13 @@ def create_app(graph: Any = None) -> FastAPI:
         return {"ok": "resumed"}
 
     @app.get("/api/runs/{rid}/files/{kind}")
-    def file(rid: str, kind: str) -> FileResponse:
+    def file(rid: str, kind: str, request: Request) -> FileResponse:
+        live = runs.get(rid)
+        if live is not None and guard.public and live.owner != me(request):
+            raise HTTPException(404, "File not found.")
         path = (getattr(app.state, "paths", {}).get(rid) or {}).get(kind)
         if not path and kind in FILE_NAMES:
-            info = _saved_runs().get(rid)
+            info = saved_for(request).get(rid)
             path = str(info["dir"] / FILE_NAMES[kind]) if info else None
         if not path or kind not in FILE_NAMES or not Path(path).is_file():
             raise HTTPException(404, "File not found.")
@@ -462,7 +538,9 @@ def create_app(graph: Any = None) -> FastAPI:
     return app
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8000, *, proxied: bool = False) -> None:
+    """Start the UI. `proxied`: behind a hosting proxy (Render), trust its X-Forwarded-* headers."""
     import uvicorn
 
-    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+    kw: dict[str, Any] = {"proxy_headers": True, "forwarded_allow_ips": "*"} if proxied else {}
+    uvicorn.run(create_app(), host=host, port=port, log_level="warning", **kw)

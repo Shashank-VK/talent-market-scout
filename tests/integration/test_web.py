@@ -129,7 +129,9 @@ def test_web_stop_ends_a_running_run():
     c = _client(ScenarioLLM(), SlowSource())
     rid = c.post("/api/runs", json={"request": "Data Analyst, Bangalore"}).json()["id"]
     assert c.post(f"/api/runs/{rid}/stop").json() == {"ok": "stopping"}
-    assert c.get(f"/api/runs/{rid}").json()["stopping"] is True
+    s = c.get(f"/api/runs/{rid}").json()
+    # either still finishing its current step, or already stopped at the next step boundary
+    assert s["stopping"] is True or (s["state"] == "done" and s["result"]["status"] == "stopped")
     gate.set()
     s = _wait(c, rid)
     assert s["state"] == "done" and s["result"]["status"] == "stopped"

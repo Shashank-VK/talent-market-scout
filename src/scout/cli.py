@@ -48,6 +48,8 @@ def _parser() -> argparse.ArgumentParser:
                      help='answers as JSON, e.g. \'{"q1":"software","q2":"Austin"}\' (non-interactive)')
     web = sub.add_parser("web", help="start the local web UI")
     web.add_argument("--port", type=int, default=8000)
+    web.add_argument("--host", default="127.0.0.1", help="0.0.0.0 when hosting (e.g. in Docker)")
+    web.add_argument("--proxied", action="store_true", help="behind a hosting proxy: trust X-Forwarded-* headers")
     return p
 
 
@@ -182,8 +184,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "web":
         from scout.web.app import serve
 
-        print(f"Talent Market Scout web UI: http://127.0.0.1:{args.port}  (Ctrl-C to stop)")
-        serve(port=args.port)
+        print(f"Talent Market Scout web UI: http://{args.host}:{args.port}  (Ctrl-C to stop)", flush=True)
+        serve(host=args.host, port=args.port, proxied=args.proxied)
         return 0
     answers: dict[str, Any] | None = None
     if args.answers:

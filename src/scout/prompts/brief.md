@@ -12,5 +12,5 @@ How to write:
 Return JSON matching the schema:
 - `summary`: 2 to 3 sentences (no more, no fewer), at most 600 characters, giving the overall picture for the recruiter.
 - `statements`: a list with one `{id, statement}` item per insight id listed in the request, using that id exactly. Each is one sentence, at most 300 characters, about that insight only.
-- `outlook_reason`: one line (no line breaks), at most 160 characters, explaining why the given outlook label applies, based on the rule that fired and its inputs. It must not change or contradict the label. If the request gives a required prefix, start with it exactly.
+- `outlook_reason`: one line (no line breaks), at most 160 characters, explaining why the given outlook label applies, based on the rule that fired and its inputs. It must not change or contradict the label. If the request gives a required prefix, start with it exactly. Explain it in plain words for a recruiter: never mention rule rows, row numbers or field names.
 - `recommendation_rationale`: at most 300 characters, why the suggested title, salary band and skills make sense for the job description. Don't restate the band figures.

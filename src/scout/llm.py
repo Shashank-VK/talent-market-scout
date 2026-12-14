@@ -81,22 +81,27 @@ def _effort_ok(provider: str, model: str) -> bool:
     return bool(cap)
 
 
+FAIL_FAST_NODES = frozenset({"gate_request"})
+
+
 def build_model(provider: str, model: str, node: str, settings: Settings) -> BaseChatModel:
     key = settings.key_for(provider)
     if key is None or not key.get_secret_value():
         raise LLMUnavailable(f"No API key configured for provider '{provider}'")
     max_tokens = MAX_TOKENS.get(node, 4000)
     effort = EFFORT.get(node, "low")
+    # The gate fails open, so it must never hold a run up: short timeout, no SDK retries.
+    timeout, retries = (15, 0) if node in FAIL_FAST_NODES else (120, 2)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
         return ChatAnthropic(model=model, api_key=key.get_secret_value(), max_tokens=max_tokens,
-                             max_retries=2, timeout=120)
+                             max_retries=retries, timeout=timeout)
     from langchain_openai import ChatOpenAI
 
     caps = CAPS[provider]
     kw: dict[str, Any] = dict(model=model, api_key=key.get_secret_value(), max_tokens=max_tokens,
-                              max_retries=2, timeout=120)
+                              max_retries=retries, timeout=timeout)
     base_url = settings.scout_meta_base_url if provider == "meta" else caps["base_url"]
     if base_url:
         kw["base_url"] = base_url

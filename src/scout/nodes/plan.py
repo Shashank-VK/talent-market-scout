@@ -237,7 +237,7 @@ def broaden_search(state: dict[str, Any]) -> dict:
                 n = int(state.get("relevant_count") or 0)
                 warnings.append(RunIssue(code="AREA_KEPT",
                                          message=f"Kept the search to {loc} as you asked; "
-                                                 f"{n} relevant postings found there"))
+                                                 f"{n} relevant posting{'' if n == 1 else 's'} found there"))
                 return {"widen_declined": True, "broaden_attempts": MAX_BROADEN,
                         "questions_and_answers": qa, "warnings": warnings,
                         "assumptions_made": [f"Search kept to {loc} (you chose not to widen)"]}

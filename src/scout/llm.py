@@ -32,8 +32,7 @@ T = TypeVar("T", bound=BaseModel)
 CAPS: dict[str, dict[str, Any]] = {
     "meta": {"base_url": None, "responses": True, "effort": True, "parallel_flag": True},
     "openai": {"base_url": None, "responses": True, "effort": "reasoning-models", "parallel_flag": True},
-    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "responses": False,
-               "effort": False, "parallel_flag": False},
+    "gemini": {"base_url": None, "responses": False, "effort": False, "parallel_flag": False},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "responses": False, "effort": False,
                    "parallel_flag": True},
     "anthropic": {"base_url": None, "responses": False, "effort": False, "parallel_flag": True},
@@ -93,6 +92,14 @@ def build_model(provider: str, model: str, node: str, settings: Settings) -> Bas
     effort = EFFORT.get(node, "low")
     # The gate fails open, so it must never hold a run up: short timeout, no SDK retries.
     timeout, retries = (15, 0) if node in FAIL_FAST_NODES else (120, 2)
+    if provider == "gemini":
+        # Native Google integration preserves Gemini 3 thought signatures across tool turns.
+        # The OpenAI-compatible path drops them, so the turn after a tool result returns HTTP 400.
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        return ChatGoogleGenerativeAI(model=model, google_api_key=key.get_secret_value(),
+                                      max_output_tokens=max_tokens, max_retries=retries,
+                                      timeout=timeout)
     if provider == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
@@ -157,8 +164,53 @@ def _truncated(raw: Any) -> bool:
     return reason in ("length", "max_tokens") or status == "incomplete"
 
 
-def _attempt(llm: BaseChatModel, schema: type[T], messages: list[BaseMessage]) -> T:
-    runnable = llm.with_structured_output(schema, method="json_schema", include_raw=True)
+_GEMINI_SCHEMA_DROP = frozenset({
+    "title", "default", "maxLength", "minLength", "maxItems", "minItems",
+    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
+    "pattern", "format",
+})
+
+
+def _gemini_schema(schema: type[BaseModel]) -> dict[str, Any]:
+    """Inline refs and strip constraints Gemini rejects as too many serving states.
+
+    Pydantic still validates the returned value against the original schema, so length and
+    range rules remain enforced after generation.
+    """
+    root = schema.model_json_schema()
+    defs = root.get("$defs") or {}
+
+    def clean(node: Any) -> Any:
+        if isinstance(node, list):
+            return [clean(v) for v in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            ref = str(node["$ref"]).rsplit("/", 1)[-1]
+            return clean(defs[ref])
+        out = {k: clean(v) for k, v in node.items()
+               if k not in _GEMINI_SCHEMA_DROP and k != "$defs"}
+        hints = []
+        if "maxItems" in node:
+            hints.append(f"at most {node['maxItems']} items")
+        if "minItems" in node:
+            hints.append(f"at least {node['minItems']} items")
+        if "maxLength" in node:
+            hints.append(f"at most {node['maxLength']} characters")
+        if hints:
+            out["description"] = "; ".join(filter(None, [str(out.get("description") or ""), *hints]))
+        if out.get("type") == "object" and isinstance(out.get("properties"), dict):
+            out["required"] = list(out["properties"])
+            out["additionalProperties"] = False
+        return out
+
+    return clean(root)
+
+
+def _attempt(llm: BaseChatModel, schema: type[T], messages: list[BaseMessage],
+             provider: str | None = None) -> T:
+    wire_schema: Any = _gemini_schema(schema) if provider == "gemini" else schema
+    runnable = llm.with_structured_output(wire_schema, method="json_schema", include_raw=True)
     out = runnable.invoke(messages)
     if isinstance(out, dict) and "parsed" in out:
         raw, parsed, err = out.get("raw"), out.get("parsed"), out.get("parsing_error")
@@ -176,7 +228,11 @@ def _attempt(llm: BaseChatModel, schema: type[T], messages: list[BaseMessage]) -
     return schema.model_validate(out)
 
 
-_SECRETISH = re.compile(r"[A-Za-z0-9_\-]{24,}")
+_SECRETISH = re.compile(
+    r"(?:Bearer\s+|api[_-]?key\s*[:=]\s*)[^\s,;]+|"
+    r"\b(?:AQ\.|AIza|sk-|sk-ant-)[A-Za-z0-9_\-\.]{12,}",
+    re.IGNORECASE,
+)
 
 
 def log_model_failure(node: str, detail: str) -> None:
@@ -197,11 +253,14 @@ def call_structured(
     if they persist they are treated like a failed attempt so the fallback gets its chance.
     """
     errors: list[str] = []
+    settings = get_settings()
+    primary_provider = None if _factory_override is not None else _pick(role, False, settings)[0]
+    fallback_provider = None if _factory_override is not None else _pick(role, True, settings)[0]
     primary = get_llm(role, node)
     msgs = list(messages)
     for i in range(2):
         try:
-            return StructuredResult(_attempt(primary, schema, msgs), model_name(primary), False, i + 1, errors)
+            return StructuredResult(_attempt(primary, schema, msgs, primary_provider), model_name(primary), False, i + 1, errors)
         except (ValidationError, ValueError, TypeError) as e:
             errors.append(f"primary#{i + 1}: {str(e)[:300]}")
             msgs = msgs + [HumanMessage(
@@ -211,7 +270,7 @@ def call_structured(
             break
     try:
         fb = get_llm(role, node, fallback=True)
-        return StructuredResult(_attempt(fb, schema, list(messages)), model_name(fb), True, 3, errors)
+        return StructuredResult(_attempt(fb, schema, list(messages), fallback_provider), model_name(fb), True, 3, errors)
     except Exception as e:  # noqa: BLE001
         errors.append(f"fallback: {type(e).__name__}: {str(e)[:300]}")
     log_model_failure(node, "; ".join(errors))
